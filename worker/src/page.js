@@ -1,4 +1,7 @@
-export function renderPage() {
+export function renderPage(analyticsToken = "") {
+  const beacon = /^[a-f0-9]{32}$/i.test(analyticsToken)
+    ? `<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"${analyticsToken}"}'></script>`
+    : "";
   return `<!doctype html>
 <html lang="ko">
 <head>
@@ -20,6 +23,7 @@ export function renderPage() {
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="/assets/app.js?v=concise-ai-summary"></script>
+  ${beacon}
 </body>
 </html>`;
 }

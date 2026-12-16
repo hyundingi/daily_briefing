@@ -90,7 +90,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     try {
-      if (request.method === "GET" && url.pathname === "/") return htmlResponse(renderReactPage());
+      if (request.method === "GET" && url.pathname === "/") return htmlResponse(renderReactPage(env.CLOUDFLARE_WEB_ANALYTICS_TOKEN));
       if (request.method === "GET" && url.pathname === "/assets/app.js") return javascriptResponse(APP_JS);
       if (request.method === "GET" && url.pathname === "/assets/styles.css") return cssResponse(APP_CSS);
       if (request.method === "GET" && url.pathname === "/api/latest") return jsonResponse(await latestBriefing(env));
