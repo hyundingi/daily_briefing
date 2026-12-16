@@ -129,6 +129,34 @@ export const APP_JS = String.raw`
         .catch(function (err) { window.alert(err.message || String(err)); });
     }
 
+    async function downloadSampleDisclosureZip(sample, receiptNo, button) {
+      var password = window.prompt("관리자 비밀번호를 입력해주세요.");
+      if (!password) return;
+      button.disabled = true;
+      try {
+        var response = await fetch("/api/disclosures/sample-zip?sample=" + encodeURIComponent(sample), {
+          method: "POST",
+          headers: { "X-Update-Password": password }
+        });
+        if (!response.ok) {
+          var result = await response.json().catch(function () { return {}; });
+          throw new Error(result.error || "DART 원본 ZIP 다운로드에 실패했습니다.");
+        }
+        var objectUrl = URL.createObjectURL(await response.blob());
+        var link = document.createElement("a");
+        link.href = objectUrl;
+        link.download = "dart-" + receiptNo + ".zip";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 30000);
+      } catch (error) {
+        window.alert(error.message || String(error));
+      } finally {
+        button.disabled = false;
+      }
+    }
+
     function refreshFinancials() {
       var password = window.prompt("관리자 비밀번호를 입력해주세요.");
       if (!password) return;
@@ -174,6 +202,8 @@ export const APP_JS = String.raw`
           h("button", { className: "ghost-button", onClick: summarizeMissing }, "AI 요약 채우기"),
           h("button", { className: "ghost-button", onClick: refreshGrants }, "국책과제 수집"),
           h("button", { className: "ghost-button", onClick: refreshFinancials }, "DART 재무 수집"),
+          h("button", { className: "ghost-button", onClick: function (event) { downloadSampleDisclosureZip("half-year", "20260814003525", event.currentTarget); } }, "반기보고서 원본 ZIP"),
+          h("button", { className: "ghost-button", onClick: function (event) { downloadSampleDisclosureZip("quarter", "20251114001959", event.currentTarget); } }, "분기보고서 원본 ZIP"),
           h("button", { className: "ghost-button", onClick: function () { setAdminOpen(false); } }, "닫기")
         )
       ),
@@ -1157,7 +1187,50 @@ export const APP_JS = String.raw`
       ),
       h("a", { className: "disclosure-title", href: url, target: "_blank", rel: "noreferrer" }, item.title || item.report_nm || "제목 없음"),
       h("div", { className: "item-meta" }, [item.date || item.rcept_dt || "", item.important ? "중요" : ""].filter(Boolean).join(" · ")),
-      renderAiSummary(item)
+      renderAiSummary(item),
+      /^\d{14}$/.test(item.receipt_no || "") && /^(?:\[[^\]]+\]\s*)*(?:사업|반기|분기)보고서(?:\s|\(|$)/.test(item.title || "") ?
+        h(DisclosureAttachmentMail, { key: item.receipt_no, receiptNo: item.receipt_no }) : null
+    );
+  }
+  function DisclosureAttachmentMail(props) {
+    var [count, setCount] = React.useState(0);
+    var [status, setStatus] = React.useState("");
+    var [sending, setSending] = React.useState(false);
+    var [queued, setQueued] = React.useState(false);
+    var endpoint = "/api/disclosures/attachments?receipt=" + props.receiptNo;
+    React.useEffect(function () {
+      var controller = new AbortController();
+      fetch(endpoint, { signal: controller.signal })
+        .then(function (response) {
+          if (!response.ok) throw new Error();
+          return response.json();
+        })
+        .then(function (result) { setCount(result.attachments.length); })
+        .catch(function () {
+          if (!controller.signal.aborted) setStatus("첨부 확인 실패");
+        });
+      return function () { controller.abort(); };
+    }, [endpoint]);
+    async function requestMail() {
+      var password = window.prompt("관리자 비밀번호를 입력해주세요.");
+      if (!password) return;
+      setSending(true);
+      setStatus("");
+      try {
+        var response = await fetch(endpoint, { method: "POST", headers: { "X-Update-Password": password } });
+        var result = await response.json();
+        if (!response.ok || !result.queued) throw new Error(result.error || "메일 발송 요청에 실패했습니다.");
+        setQueued(true);
+        setStatus("메일 발송 요청이 접수됐습니다.");
+      } catch (error) {
+        setStatus(error.message || "메일 발송 요청에 실패했습니다.");
+      } finally {
+        setSending(false);
+      }
+    }
+    return h(React.Fragment, null,
+      count ? h("button", { type: "button", className: "ghost-button", disabled: sending || queued, onClick: requestMail }, sending ? "요청 중…" : "첨부파일 메일로 받기") : null,
+      status ? h("div", { className: "item-meta", role: "status" }, status) : null
     );
   }
   function newsCardKey(item) {

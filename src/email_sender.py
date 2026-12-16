@@ -42,28 +42,33 @@ def send_newsletter_html(html_body: str, subject: str) -> bool:
         print("[메일발송] SMTP 설정이 없어 발송을 건너뜁니다.")
         return False
 
+    recipients = split_addresses(required("MAIL_TO"))
+
+    message = EmailMessage()
+    message["Subject"] = subject
+    message.set_content("HTML 뉴스레터를 볼 수 없는 환경입니다. 브리핑 웹페이지의 아카이브를 확인해 주세요.")
+    message.add_alternative(html_body, subtype="html")
+
+    send_message(message, recipients)
+    return True
+
+
+def send_message(message: EmailMessage, recipients: list[str]) -> None:
+    if not recipients:
+        raise RuntimeError("메일 수신자가 설정되어 있지 않습니다.")
     host = required("SMTP_HOST")
     port = int(os.getenv("SMTP_PORT", "587") or "587")
     username = required("SMTP_USERNAME")
     password = required("SMTP_PASSWORD")
-    mail_from = required("MAIL_FROM")
-    recipients = split_addresses(required("MAIL_TO"))
     use_tls = os.getenv("SMTP_USE_TLS", "true").strip().lower() not in {"0", "false", "no", "n"}
-
-    message = EmailMessage()
-    message["Subject"] = subject
-    message["From"] = mail_from
+    message["From"] = required("MAIL_FROM")
     message["To"] = ", ".join(recipients)
-    message.set_content("HTML 뉴스레터를 볼 수 없는 환경입니다. 브리핑 웹페이지의 아카이브를 확인해 주세요.")
-    message.add_alternative(html_body, subtype="html")
-
     with smtplib.SMTP(host, port, timeout=30) as smtp:
         if use_tls:
             smtp.starttls()
         smtp.login(username, password)
         smtp.send_message(message)
     print(f"[메일발송] 완료: {len(recipients)}명")
-    return True
 
 
 def send_newsletter(html_path: Path, subject: str) -> bool:

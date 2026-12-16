@@ -92,6 +92,9 @@ export default {
       if (request.method === "GET" && url.pathname === "/assets/app.js") return javascriptResponse(APP_JS);
       if (request.method === "GET" && url.pathname === "/assets/styles.css") return cssResponse(APP_CSS);
       if (request.method === "GET" && url.pathname === "/api/latest") return jsonResponse(await latestBriefing(env));
+      if (url.pathname === "/api/disclosures/attachments") {
+        if (request.method === "GET" || request.method === "POST") return await disclosureAttachments(request, env, url.searchParams.get("receipt"));
+      }
       if (request.method === "GET" && url.pathname === "/api/financials") return jsonResponse(await financialMetricsFromD1(env));
       if (request.method === "GET" && url.pathname === "/api/calendar") return jsonResponse(await calendarEvents(env));
       if (request.method === "GET" && url.pathname === "/api/management/reports") return jsonResponse(await managementReportsFromD1(env));
@@ -116,6 +119,7 @@ export default {
       if (request.method === "POST" && url.pathname === "/api/grants/import") return await importGovernmentProjects(request, env);
       if (request.method === "POST" && url.pathname === "/api/rd/strategy") return await rdStrategyAnalysis(request, env);
       if (request.method === "POST" && url.pathname === "/api/summarize-missing") return await summarizeMissing(request, env);
+      if (request.method === "POST" && url.pathname === "/api/disclosures/sample-zip") return await downloadSampleDisclosureZip(request, env, url.searchParams.get("sample"));
       if (request.method === "POST" && url.pathname === "/api/newsletter/import-archive") return await importNewsletterArchive(request, env);
       if (request.method === "POST" && url.pathname === "/api/newsletter/generate") return await generateNewsletter(request, env);
       if (request.method === "GET" && url.pathname === "/api/newsletter/latest-unsent") return await latestUnsentNewsletter(request, env);
@@ -213,6 +217,116 @@ async function requireUpdatePassword(request, env) {
 async function latestBriefing(env) {
   if (env.DB) return await latestBriefingFromD1(env);
   return await readJson(env, "briefing:latest", emptyBriefing());
+}
+
+async function downloadSampleDisclosureZip(request, env, sample) {
+  await requireUpdatePassword(request, env);
+  const samples = new Map([
+    ["half-year", "20260814003525"],
+    ["quarter", "20251114001959"],
+  ]);
+  const receiptNo = samples.get(sample);
+  if (!receiptNo) return jsonResponse({ ok: false, error: "지원하는 공시 샘플을 선택해주세요." }, 400);
+  if (!env.DART_API_KEY) return jsonResponse({ ok: false, error: "Worker에 DART API 키가 설정되어 있지 않습니다." }, 503);
+
+  const url = new URL(DART_DOCUMENT_URL);
+  url.searchParams.set("crtfc_key", env.DART_API_KEY);
+  url.searchParams.set("rcept_no", receiptNo);
+  let bytes;
+  try {
+    const requestOptions = {
+      redirect: "manual",
+      headers: {
+        "Accept": "application/zip,application/xml,text/xml,*/*",
+        "User-Agent": "Mozilla/5.0 competitor-newsletter/1.0",
+      },
+      signal: AbortSignal.timeout(25000),
+    };
+    let response = await fetch(url.toString(), requestOptions);
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get("Location");
+      if (!location) return jsonResponse({ ok: false, error: "DART가 원본 다운로드 주소를 제공하지 않았습니다." }, 502);
+      const destination = new URL(location, url);
+      if (destination.origin !== url.origin || destination.pathname.endsWith(".html")) {
+        return jsonResponse({ ok: false, error: "DART가 원본 대신 다른 페이지로 이동시켰습니다 (HTTP " + response.status + ")." }, 502);
+      }
+      response = await fetch(destination.toString(), requestOptions);
+    }
+    if (!response.ok) return jsonResponse({ ok: false, error: "DART 원본 요청 실패 (HTTP " + response.status + ")" }, 502);
+    bytes = new Uint8Array(await response.arrayBuffer());
+  } catch (error) {
+    const timedOut = error && (error.name === "TimeoutError" || error.name === "AbortError");
+    const message = timedOut ? "DART 원본 요청 시간이 초과되었습니다." : "Worker에서 DART 원본 서버에 연결하지 못했습니다.";
+    return jsonResponse({ ok: false, error: message }, timedOut ? 504 : 502);
+  }
+  if (!isZip(bytes)) {
+    const status = strFromU8(bytes.slice(0, 1000)).match(/<status>\s*(\d{3})\s*<\/status>/);
+    const detail = status ? " (DART 코드 " + status[1] + ")" : "";
+    return jsonResponse({ ok: false, error: "DART에서 ZIP 파일을 반환하지 않았습니다." + detail }, 502);
+  }
+  return new Response(bytes, { headers: {
+    "Content-Type": "application/zip",
+    "Content-Disposition": 'attachment; filename="dart-' + receiptNo + '.zip"',
+    "Cache-Control": "no-store",
+  } });
+}
+
+async function disclosureAttachments(request, env, receiptNo) {
+  const sending = request.method === "POST";
+  if (sending) await requireUpdatePassword(request, env);
+  if (!/^\d{14}$/.test(receiptNo || "")) return jsonResponse({ error: "공시 접수번호를 확인해주세요." }, 400);
+  if (!env.DB) return jsonResponse({ error: "공시 저장소에 연결할 수 없습니다." }, 503);
+  const disclosure = await env.DB.prepare("SELECT company, title FROM disclosures WHERE receipt_no = ? LIMIT 1").bind(receiptNo).first();
+  if (!disclosure || !/^(?:\[[^\]]+\]\s*)*(?:사업|반기|분기)보고서(?:\s|\(|$)/.test(disclosure.title)) {
+    return jsonResponse({ error: "지원하는 정기보고서를 찾지 못했습니다." }, 404);
+  }
+
+  let attachments;
+  try {
+    const response = await fetch(DART_VIEWER_URL + receiptNo, {
+      redirect: "error",
+      headers: { "Accept": "text/html" },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) throw new Error("DART viewer request failed");
+    const html = await response.text();
+    const menu = html.match(/<select\b[^>]*\bid=["']att["'][^>]*>([\s\S]*?)<\/select>/i);
+    if (!menu && !html.includes("openPdfDownload(")) throw new Error("DART viewer markup was not recognized");
+    const documents = new Map();
+    for (const option of (menu?.[1] || "").matchAll(/<option\b[^>]*\bvalue=["']([^"']*)["'][^>]*>([\s\S]*?)<\/option>/gi)) {
+      const params = new URLSearchParams(decodeHtmlEntities(option[1]));
+      const documentNo = params.get("dcmNo");
+      const name = clean(option[2]).replace(/^\d{4}\.\d{2}\.\d{2}\s*/, "").trim();
+      if (params.get("rcpNo") === receiptNo && /^\d{1,15}$/.test(documentNo || "") && name) {
+        documents.set(documentNo, { document_no: documentNo, name });
+      }
+    }
+    attachments = [...documents.values()];
+  } catch {
+    return jsonResponse({ error: "DART 첨부 목록을 확인하지 못했습니다." }, 502);
+  }
+  if (!sending) return jsonResponse({ ...disclosure, attachments });
+  if (!attachments.length) return jsonResponse({ error: "이 공시에 발송할 첨부문서가 없습니다." }, 409);
+  if (!env.DART_ATTACHMENT_DISPATCH_TOKEN) return jsonResponse({ error: "첨부 메일 발송 연결이 아직 설정되지 않았습니다." }, 503);
+
+  try {
+    const accepted = await fetch("https://api.github.com/repos/hyundingi/daily_briefing/actions/workflows/dart-attachment-mail.yml/dispatches", {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(12000),
+      headers: {
+        "Accept": "application/vnd.github+json",
+        "Authorization": "Bearer " + env.DART_ATTACHMENT_DISPATCH_TOKEN,
+        "Content-Type": "application/json",
+        "User-Agent": "insight-board-attachment-mail",
+      },
+      body: JSON.stringify({ ref: "master", inputs: { receipt_no: receiptNo } }),
+    });
+    if (accepted.ok) return jsonResponse({ ok: true, queued: true }, 202);
+    return jsonResponse({ error: "메일 발송 요청을 등록하지 못했습니다 (GitHub HTTP " + accepted.status + ")." }, 502);
+  } catch {
+    return jsonResponse({ error: "메일 발송 서비스에 연결하지 못했습니다." }, 502);
+  }
 }
 
 async function archiveIndex(env) {
