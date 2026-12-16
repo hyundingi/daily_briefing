@@ -567,6 +567,19 @@ button { border: 0; cursor: pointer; }
 .content-toolbar.news-toolbar { grid-template-columns: 160px 140px minmax(220px, 1fr) auto; align-items: center; }
 .toggle-field { display: inline-flex; align-items: center; gap: 7px; height: 42px; padding: 0 12px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255,255,255,0.78); color: var(--primary-900); font-size: 12px; font-weight: 900; white-space: nowrap; }
 .toggle-field input { accent-color: var(--primary-800); }
+.disclosure-mail-dialog { width: min(490px, calc(100% - 32px)); max-height: 85vh; overflow: auto; padding: 22px; border: 1px solid var(--line); border-radius: 22px; color: var(--ink); background: #fff; box-shadow: 0 24px 72px rgba(36,32,32,.22); }
+.disclosure-mail-dialog::backdrop { background: rgba(36,32,32,.46); }
+.disclosure-mail-dialog form { display: grid; gap: 12px; }
+.disclosure-mail-dialog h3 { margin: 0; color: var(--primary-900); }
+.disclosure-mail-dialog fieldset { min-width: 0; margin: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.disclosure-mail-dialog legend, .disclosure-mail-field { font-size: 13px; font-weight: 800; }
+.disclosure-mail-file { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 5px 0; }
+.disclosure-mail-file label { display: flex; align-items: baseline; gap: 7px; overflow-wrap: anywhere; }
+.disclosure-mail-file input { accent-color: var(--primary-800); }
+.disclosure-mail-file a { flex-shrink: 0; }
+.disclosure-mail-field { display: grid; gap: 5px; }
+.disclosure-mail-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.disclosure-mail-dialog [role="alert"] { margin: 0; color: #a32926; font-size: 13px; }
 .field { width: 100%; height: 42px; padding: 0 14px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255,255,255,0.78); color: var(--ink); outline: none; }
 .field:focus { border-color: var(--primary-500); box-shadow: 0 0 0 4px rgba(230,173,170,0.3); }
 .page-section { display: none; }

@@ -5,7 +5,7 @@ export function renderPage() {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>경영기획팀 Insight Board</title>
-  <link rel="stylesheet" href="/assets/styles.css" />
+  <link rel="stylesheet" href="/assets/styles.css?v=disclosure-pdf-selection" />
 </head>
 <body>
   <div id="root">
@@ -19,7 +19,7 @@ export function renderPage() {
   </div>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script src="/assets/app.js"></script>
+  <script src="/assets/app.js?v=disclosure-pdf-selection"></script>
 </body>
 </html>`;
 }

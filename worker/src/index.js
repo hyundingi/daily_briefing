@@ -282,7 +282,7 @@ async function disclosureAttachments(request, env, receiptNo) {
     return jsonResponse({ error: "지원하는 정기보고서를 찾지 못했습니다." }, 404);
   }
 
-  let attachments;
+  let files;
   try {
     const response = await fetch(DART_VIEWER_URL + receiptNo, {
       headers: {
@@ -294,54 +294,86 @@ async function disclosureAttachments(request, env, receiptNo) {
     if (!response.ok) return jsonResponse({ error: "DART 첨부 목록 조회 실패 (HTTP " + response.status + ")." }, 502);
     const html = await response.text();
     const menu = html.match(/<select\b[^>]*\bid=["']att["'][^>]*>([\s\S]*?)<\/select>/i);
-    if (!menu && !html.includes("openPdfDownload(")) {
+    const main = [...html.matchAll(/\bonclick\s*=\s*["']\s*openPdfDownload\(\s*['"](\d{14})['"]\s*,\s*['"](\d{1,15})['"]\s*\)/gi)]
+      .find((match) => match[1] === receiptNo);
+    if (!menu && !main) {
       return jsonResponse({ error: "DART가 공시 화면 대신 다른 페이지를 반환했습니다." }, 502);
     }
     const documents = new Map();
+    if (main) documents.set(main[2], { document_no: main[2], name: "공시 본문 · " + disclosure.title, kind: "report" });
     for (const option of (menu?.[1] || "").matchAll(/<option\b[^>]*\bvalue=["']([^"']*)["'][^>]*>([\s\S]*?)<\/option>/gi)) {
       const params = new URLSearchParams(decodeHtmlEntities(option[1]));
       const documentNo = params.get("dcmNo");
       const name = clean(option[2]).replace(/^\d{4}\.\d{2}\.\d{2}\s*/, "").trim();
-      if (params.get("rcpNo") === receiptNo && /^\d{1,15}$/.test(documentNo || "") && name) {
-        documents.set(documentNo, { document_no: documentNo, name });
+      if (params.get("rcpNo") === receiptNo && /^\d{1,15}$/.test(documentNo || "") && name && !documents.has(documentNo)) {
+        documents.set(documentNo, { document_no: documentNo, name, kind: "attachment" });
       }
     }
-    attachments = [...documents.values()];
+    files = [...documents.values()];
   } catch (error) {
     console.warn("dart_attachment_lookup_failed", receiptNo, String(error?.message || error).slice(0, 160));
     return jsonResponse({ error: "DART 첨부 목록을 확인하지 못했습니다." }, 502);
   }
-  if (!sending) return jsonResponse({ ...disclosure, attachments });
-  if (!attachments.length) return jsonResponse({ error: "이 공시에 발송할 첨부문서가 없습니다." }, 409);
+  if (!sending) return jsonResponse({ ...disclosure, files, attachments: files.filter((file) => file.kind === "attachment") });
   const body = await request.json().catch(() => null);
+  if (!Array.isArray(body?.document_nos) || !body.document_nos.length ||
+      body.document_nos.some((id) => typeof id !== "string" || !/^\d{1,15}$/.test(id))) {
+    return jsonResponse({ error: "보낼 PDF를 한 개 이상 선택해주세요." }, 400);
+  }
+  const selected = new Set(body.document_nos);
+  const attachments = files.filter((file) => selected.has(file.document_no));
+  if (attachments.length !== selected.size) {
+    return jsonResponse({ error: "선택한 파일을 찾을 수 없습니다. 공시 목록을 새로고침해주세요." }, 409);
+  }
   const recipient = typeof body?.recipient === "string" ? body.recipient.trim() : "";
   if (recipient.length > 254 || !/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(recipient)) {
     return jsonResponse({ error: "메일 주소 한 개를 올바르게 입력해주세요." }, 400);
   }
-  if (!env.DART_ATTACHMENT_DISPATCH_TOKEN) return jsonResponse({ error: "첨부 메일 발송 연결이 아직 설정되지 않았습니다." }, 503);
+  const dispatchToken = String(env.DART_ATTACHMENT_DISPATCH_TOKEN || "").trim();
+  if (!dispatchToken) return jsonResponse({ error: "첨부 메일 발송 연결이 아직 설정되지 않았습니다." }, 503);
+  if (!/^[a-z0-9_]+$/i.test(dispatchToken)) {
+    return jsonResponse({ error: "Cloudflare의 발송 토큰 형식을 확인해주세요. GitHub에서 발급받은 토큰 값 한 줄을 등록해야 합니다." }, 503);
+  }
   if (!env.BRIEFING_KV) return jsonResponse({ error: "첨부 발송 요청을 저장할 수 없습니다." }, 503);
   const jobId = crypto.randomUUID();
   const jobKey = "attachment-mail:" + jobId;
 
   try {
     await env.BRIEFING_KV.put(jobKey, JSON.stringify({ receipt_no: receiptNo, recipient, ...disclosure, attachments }), { expirationTtl: 1800 });
+  } catch (error) {
+    console.warn("attachment_mail_storage_failed", jobId, safeError(error));
+    return jsonResponse({ error: "첨부 메일 발송 요청을 저장하지 못했습니다." }, 503);
+  }
+
+  try {
     const accepted = await fetch("https://api.github.com/repos/hyundingi/daily_briefing/actions/workflows/dart-attachment-mail.yml/dispatches", {
       method: "POST",
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(12000),
       headers: {
         "Accept": "application/vnd.github+json",
-        "Authorization": "Bearer " + env.DART_ATTACHMENT_DISPATCH_TOKEN,
+        "Authorization": "Bearer " + dispatchToken,
         "Content-Type": "application/json",
         "User-Agent": "insight-board-attachment-mail",
+        "X-GitHub-Api-Version": "2022-11-28",
       },
       body: JSON.stringify({ ref: "master", inputs: { job_id: jobId } }),
     });
     if (accepted.ok) return jsonResponse({ ok: true, queued: true }, 202);
     await env.BRIEFING_KV.delete(jobKey).catch(() => {});
-    return jsonResponse({ error: "메일 발송 요청을 등록하지 못했습니다 (GitHub HTTP " + accepted.status + ")." }, 502);
-  } catch {
-    return jsonResponse({ error: "메일 발송 서비스에 연결하지 못했습니다." }, 502);
+    console.warn("attachment_mail_dispatch_rejected", jobId, accepted.status, accepted.headers.get("x-github-request-id"));
+    const hint = {
+      401: "토큰이 유효한지 확인해주세요.",
+      403: "토큰의 저장소 Actions 쓰기 권한을 확인해주세요.",
+      404: "토큰이 daily_briefing 저장소에 접근할 수 있는지 확인해주세요.",
+      422: "GitHub 워크플로의 실행 설정을 확인해야 합니다.",
+    }[accepted.status] || "";
+    return jsonResponse({ error: "GitHub가 발송 요청을 거부했습니다 (HTTP " + accepted.status + "). " + hint }, 502);
+  } catch (error) {
+    const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
+    const reason = String(error?.message || "").replaceAll(dispatchToken, "[redacted]");
+    console.warn("attachment_mail_dispatch_failed", jobId, safeError(reason));
+    return jsonResponse({ error: timedOut ? "GitHub 발송 요청 응답 시간이 초과됐습니다." : "Worker에서 GitHub 발송 API에 연결하지 못했습니다." }, timedOut ? 504 : 502);
   }
 }
 

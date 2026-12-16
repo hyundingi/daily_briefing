@@ -1194,13 +1194,16 @@ export const APP_JS = String.raw`
   }
   function DisclosureAttachmentMail(props) {
     var storageKey = "insightBoardDartAttachmentRecipient";
-    var [count, setCount] = React.useState(0);
+    var dialog = React.useRef(null);
+    var titleId = React.useId();
+    var [files, setFiles] = React.useState([]);
+    var [selected, setSelected] = React.useState([]);
     var [status, setStatus] = React.useState("");
+    var [formError, setFormError] = React.useState("");
     var [sending, setSending] = React.useState(false);
-    var [queued, setQueued] = React.useState(false);
-    var [editing, setEditing] = React.useState(false);
     var [recipient, setRecipient] = React.useState("");
     var [remember, setRemember] = React.useState(false);
+    var [password, setPassword] = React.useState("");
     var endpoint = "/api/disclosures/attachments?receipt=" + props.receiptNo;
     React.useEffect(function () {
       var controller = new AbortController();
@@ -1209,9 +1212,9 @@ export const APP_JS = String.raw`
           if (!response.ok) throw new Error();
           return response.json();
         })
-        .then(function (result) { setCount(result.attachments.length); })
+        .then(function (result) { setFiles(result.files || []); })
         .catch(function () {
-          if (!controller.signal.aborted) setStatus("첨부 확인 실패");
+          if (!controller.signal.aborted) setStatus("공시 PDF 확인 실패");
         });
       return function () { controller.abort(); };
     }, [endpoint]);
@@ -1220,39 +1223,60 @@ export const APP_JS = String.raw`
       try { saved = window.localStorage.getItem(storageKey) || ""; } catch (_) {}
       setRecipient(saved);
       setRemember(Boolean(saved));
-      setEditing(true);
+      setSelected([]);
+      setPassword("");
+      setFormError("");
+      setStatus("");
+      dialog.current.showModal();
     }
     async function requestMail(event) {
       event.preventDefault();
-      var password = window.prompt("관리자 비밀번호를 입력해주세요.");
-      if (!password) return;
+      if (sending || !password || !selected.length) return;
       setSending(true);
-      setStatus("");
+      setFormError("");
       try {
         var response = await fetch(endpoint, {
           method: "POST",
           headers: { "X-Update-Password": password, "Content-Type": "application/json" },
-          body: JSON.stringify({ recipient: recipient.trim() })
+          body: JSON.stringify({ recipient: recipient.trim(), document_nos: selected })
         });
         var result = await response.json();
         if (!response.ok || !result.queued) throw new Error(result.error || "메일 발송 요청에 실패했습니다.");
-        setQueued(true);
         setStatus("메일 발송 요청이 접수됐습니다.");
-        setEditing(false);
         if (remember) {
           try { window.localStorage.setItem(storageKey, recipient.trim()); } catch (_) {}
         }
+        dialog.current?.close();
       } catch (error) {
-        setStatus(error.message || "메일 발송 요청에 실패했습니다.");
+        setFormError(error.message || "메일 발송 요청에 실패했습니다.");
       } finally {
         setSending(false);
       }
     }
     return h(React.Fragment, null,
-      count && !editing ? h("button", { type: "button", className: "ghost-button", disabled: queued, onClick: openMailForm }, "첨부파일 메일로 받기") : null,
-      editing ? h("form", { onSubmit: requestMail },
-        h("label", null, "받는 메일 주소", h("input", {
-          type: "email", className: "field", required: true, maxLength: 254, autoComplete: "email", autoFocus: true,
+      files.length ? h("button", { type: "button", className: "ghost-button", disabled: sending, onClick: openMailForm }, "공시 파일 메일로 받기") : null,
+      h("dialog", { ref: dialog, className: "disclosure-mail-dialog", "aria-labelledby": titleId, onClose: function () { setPassword(""); }, onCancel: function (event) { if (sending) event.preventDefault(); } },
+        h("form", { onSubmit: requestMail },
+        h("h3", { id: titleId }, "공시 파일 메일로 받기"),
+        h("fieldset", { disabled: sending }, h("legend", null, "보낼 PDF 선택"),
+          files.map(function (file) {
+            var download = "https://dart.fss.or.kr/pdf/download/main.do?rcp_no=" + encodeURIComponent(props.receiptNo) + "&dcm_no=" + encodeURIComponent(file.document_no);
+            return h("div", { className: "disclosure-mail-file", key: file.document_no },
+              h("label", null, h("input", {
+                type: "checkbox", checked: selected.includes(file.document_no),
+                onChange: function (event) {
+                  var checked = event.target.checked;
+                  setSelected(function (previous) {
+                    return checked ? previous.concat(file.document_no) : previous.filter(function (id) { return id !== file.document_no; });
+                  });
+                }
+              }), file.name),
+              h("a", { className: "source-link", href: download, target: "_blank", rel: "noreferrer" }, "DART 다운로드")
+            );
+          })
+        ),
+        h("label", { className: "disclosure-mail-field" }, "받는 메일 주소", h("input", {
+          type: "email", className: "field", required: true, maxLength: 254, autoComplete: "email",
           value: recipient, disabled: sending, onChange: function (event) { setRecipient(event.target.value); }
         })),
         h("label", { className: "toggle-field" }, h("input", {
@@ -1264,9 +1288,16 @@ export const APP_JS = String.raw`
             }
           }
         }), "이 브라우저에 메일 주소 저장하기"),
-        h("button", { type: "submit", className: "ghost-button", disabled: sending }, sending ? "요청 중…" : "보내기"),
-        h("button", { type: "button", className: "ghost-button", disabled: sending, onClick: function () { setEditing(false); setStatus(""); } }, "취소")
-      ) : null,
+        h("label", { className: "disclosure-mail-field" }, "관리자 비밀번호", h("input", {
+          type: "password", className: "field", required: true, autoComplete: "off",
+          value: password, disabled: sending, onChange: function (event) { setPassword(event.target.value); }
+        })),
+        formError ? h("p", { role: "alert" }, formError) : null,
+        h("div", { className: "disclosure-mail-actions" },
+          h("button", { type: "button", className: "ghost-button", disabled: sending, onClick: function () { dialog.current.close(); } }, "취소"),
+          h("button", { type: "submit", className: "ghost-button", disabled: sending || !selected.length }, sending ? "요청 중…" : "선택한 PDF 보내기")
+        ))
+      ),
       status ? h("div", { className: "item-meta", role: "status" }, status) : null
     );
   }

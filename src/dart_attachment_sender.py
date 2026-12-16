@@ -1,4 +1,4 @@
-"""Download the DART viewer's individual PDF attachments and send them together."""
+"""Download the selected DART viewer PDFs and send them together."""
 
 import os
 import re
@@ -63,9 +63,9 @@ def main() -> None:
     company = " ".join(report["company"].split())
     title = " ".join(report["title"].split())
     message = EmailMessage()
-    message["Subject"] = f"[Insight Board] {company} {title} 첨부파일"
+    message["Subject"] = f"[Insight Board] {company} {title} PDF"
     message.set_content(
-        f"{company} {title} 첨부문서 {len(attachments)}건입니다.\n"
+        f"{company} {title}에서 선택하신 PDF {len(attachments)}개입니다.\n"
         f"DART 원문: {DART}/dsaf001/main.do?rcpNo={receipt_no}\n"
     )
     remaining = MAX_PDF_BYTES
