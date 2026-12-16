@@ -3,8 +3,8 @@ name: Send DART disclosure attachments
 on:
   workflow_dispatch:
     inputs:
-      receipt_no:
-        description: DART receipt number
+      job_id:
+        description: DART attachment mail request ID
         required: true
         type: string
 
@@ -15,6 +15,9 @@ jobs:
   send:
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    concurrency:
+      group: dart-attachment-${{ inputs.job_id }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -23,8 +26,7 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Download DART attachment PDFs and send mail
         env:
-          DART_RECEIPT_NO: ${{ inputs.receipt_no }}
-          DART_ATTACHMENT_MAIL_TO: ${{ secrets.DART_ATTACHMENT_MAIL_TO }}
+          DART_ATTACHMENT_JOB_ID: ${{ inputs.job_id }}
           WORKER_BASE_URL: ${{ vars.WORKER_BASE_URL || 'https://competitor-newsletter.hyundingi.workers.dev' }}
           WORKER_UPDATE_PASSWORD: ${{ secrets.WORKER_UPDATE_PASSWORD || secrets.UPDATE_PASSWORD }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}

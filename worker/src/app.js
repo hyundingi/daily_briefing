@@ -1193,10 +1193,14 @@ export const APP_JS = String.raw`
     );
   }
   function DisclosureAttachmentMail(props) {
+    var storageKey = "insightBoardDartAttachmentRecipient";
     var [count, setCount] = React.useState(0);
     var [status, setStatus] = React.useState("");
     var [sending, setSending] = React.useState(false);
     var [queued, setQueued] = React.useState(false);
+    var [editing, setEditing] = React.useState(false);
+    var [recipient, setRecipient] = React.useState("");
+    var [remember, setRemember] = React.useState(false);
     var endpoint = "/api/disclosures/attachments?receipt=" + props.receiptNo;
     React.useEffect(function () {
       var controller = new AbortController();
@@ -1211,17 +1215,33 @@ export const APP_JS = String.raw`
         });
       return function () { controller.abort(); };
     }, [endpoint]);
-    async function requestMail() {
+    function openMailForm() {
+      var saved = "";
+      try { saved = window.localStorage.getItem(storageKey) || ""; } catch (_) {}
+      setRecipient(saved);
+      setRemember(Boolean(saved));
+      setEditing(true);
+    }
+    async function requestMail(event) {
+      event.preventDefault();
       var password = window.prompt("관리자 비밀번호를 입력해주세요.");
       if (!password) return;
       setSending(true);
       setStatus("");
       try {
-        var response = await fetch(endpoint, { method: "POST", headers: { "X-Update-Password": password } });
+        var response = await fetch(endpoint, {
+          method: "POST",
+          headers: { "X-Update-Password": password, "Content-Type": "application/json" },
+          body: JSON.stringify({ recipient: recipient.trim() })
+        });
         var result = await response.json();
         if (!response.ok || !result.queued) throw new Error(result.error || "메일 발송 요청에 실패했습니다.");
         setQueued(true);
         setStatus("메일 발송 요청이 접수됐습니다.");
+        setEditing(false);
+        if (remember) {
+          try { window.localStorage.setItem(storageKey, recipient.trim()); } catch (_) {}
+        }
       } catch (error) {
         setStatus(error.message || "메일 발송 요청에 실패했습니다.");
       } finally {
@@ -1229,7 +1249,24 @@ export const APP_JS = String.raw`
       }
     }
     return h(React.Fragment, null,
-      count ? h("button", { type: "button", className: "ghost-button", disabled: sending || queued, onClick: requestMail }, sending ? "요청 중…" : "첨부파일 메일로 받기") : null,
+      count && !editing ? h("button", { type: "button", className: "ghost-button", disabled: queued, onClick: openMailForm }, "첨부파일 메일로 받기") : null,
+      editing ? h("form", { onSubmit: requestMail },
+        h("label", null, "받는 메일 주소", h("input", {
+          type: "email", className: "field", required: true, maxLength: 254, autoComplete: "email", autoFocus: true,
+          value: recipient, disabled: sending, onChange: function (event) { setRecipient(event.target.value); }
+        })),
+        h("label", { className: "toggle-field" }, h("input", {
+          type: "checkbox", checked: remember, disabled: sending,
+          onChange: function (event) {
+            setRemember(event.target.checked);
+            if (!event.target.checked) {
+              try { window.localStorage.removeItem(storageKey); } catch (_) {}
+            }
+          }
+        }), "이 브라우저에 메일 주소 저장하기"),
+        h("button", { type: "submit", className: "ghost-button", disabled: sending }, sending ? "요청 중…" : "보내기"),
+        h("button", { type: "button", className: "ghost-button", disabled: sending, onClick: function () { setEditing(false); setStatus(""); } }, "취소")
+      ) : null,
       status ? h("div", { className: "item-meta", role: "status" }, status) : null
     );
   }

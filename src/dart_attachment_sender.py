@@ -2,12 +2,14 @@
 
 import os
 import re
+import smtplib
+import time
 from email.message import EmailMessage
 from urllib.parse import urlencode
 
 import requests
 
-from .email_sender import required, send_message, split_addresses
+from .email_sender import send_message
 from .worker_newsletter_sender import worker_request
 
 
@@ -38,11 +40,22 @@ def download_pdf(receipt_no: str, document_no: str, remaining: int) -> bytes:
 
 
 def main() -> None:
-    receipt_no = os.environ["DART_RECEIPT_NO"].strip()
+    job_id = os.environ["DART_ATTACHMENT_JOB_ID"].strip()
+    if not re.fullmatch(r"[0-9a-f-]{36}", job_id):
+        raise RuntimeError("DART 발송 요청 번호 형식이 올바르지 않습니다.")
+    for attempt in range(8):
+        response = worker_request("POST", "/api/disclosures/attachment-mail-job", json={"job_id": job_id})
+        if response.status_code == 200:
+            break
+        if attempt < 7:
+            time.sleep(10)
+    else:
+        raise RuntimeError("발송 요청을 찾지 못했습니다. 대시보드에서 다시 요청해주세요.")
+    report = response.json()
+    receipt_no = report["receipt_no"]
     if not re.fullmatch(r"[0-9]{14}", receipt_no):
         raise RuntimeError("DART 접수번호 형식이 올바르지 않습니다.")
-    recipients = split_addresses(required("DART_ATTACHMENT_MAIL_TO"))
-    report = worker_request("GET", f"/api/disclosures/attachments?receipt={receipt_no}").json()
+    recipient = report["recipient"]
     attachments = report.get("attachments") or []
     if not attachments:
         raise RuntimeError("이 공시에 발송할 첨부문서가 없습니다.")
@@ -64,7 +77,10 @@ def main() -> None:
         remaining -= len(pdf)
         name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", item["name"]).strip()[:100]
         message.add_attachment(pdf, maintype="application", subtype="pdf", filename=f"{name}-{document_no}.pdf")
-    send_message(message, recipients)
+    try:
+        send_message(message, [recipient])
+    except (smtplib.SMTPException, OSError):
+        raise RuntimeError("SMTP 서버에서 첨부 메일을 보내지 못했습니다.") from None
 
 
 if __name__ == "__main__":

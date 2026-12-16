@@ -95,6 +95,7 @@ export default {
       if (url.pathname === "/api/disclosures/attachments") {
         if (request.method === "GET" || request.method === "POST") return await disclosureAttachments(request, env, url.searchParams.get("receipt"));
       }
+      if (request.method === "POST" && url.pathname === "/api/disclosures/attachment-mail-job") return await attachmentMailJob(request, env);
       if (request.method === "GET" && url.pathname === "/api/financials") return jsonResponse(await financialMetricsFromD1(env));
       if (request.method === "GET" && url.pathname === "/api/calendar") return jsonResponse(await calendarEvents(env));
       if (request.method === "GET" && url.pathname === "/api/management/reports") return jsonResponse(await managementReportsFromD1(env));
@@ -312,9 +313,18 @@ async function disclosureAttachments(request, env, receiptNo) {
   }
   if (!sending) return jsonResponse({ ...disclosure, attachments });
   if (!attachments.length) return jsonResponse({ error: "이 공시에 발송할 첨부문서가 없습니다." }, 409);
+  const body = await request.json().catch(() => null);
+  const recipient = typeof body?.recipient === "string" ? body.recipient.trim() : "";
+  if (recipient.length > 254 || !/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(recipient)) {
+    return jsonResponse({ error: "메일 주소 한 개를 올바르게 입력해주세요." }, 400);
+  }
   if (!env.DART_ATTACHMENT_DISPATCH_TOKEN) return jsonResponse({ error: "첨부 메일 발송 연결이 아직 설정되지 않았습니다." }, 503);
+  if (!env.BRIEFING_KV) return jsonResponse({ error: "첨부 발송 요청을 저장할 수 없습니다." }, 503);
+  const jobId = crypto.randomUUID();
+  const jobKey = "attachment-mail:" + jobId;
 
   try {
+    await env.BRIEFING_KV.put(jobKey, JSON.stringify({ receipt_no: receiptNo, recipient, ...disclosure, attachments }), { expirationTtl: 1800 });
     const accepted = await fetch("https://api.github.com/repos/hyundingi/daily_briefing/actions/workflows/dart-attachment-mail.yml/dispatches", {
       method: "POST",
       redirect: "error",
@@ -325,13 +335,28 @@ async function disclosureAttachments(request, env, receiptNo) {
         "Content-Type": "application/json",
         "User-Agent": "insight-board-attachment-mail",
       },
-      body: JSON.stringify({ ref: "master", inputs: { receipt_no: receiptNo } }),
+      body: JSON.stringify({ ref: "master", inputs: { job_id: jobId } }),
     });
     if (accepted.ok) return jsonResponse({ ok: true, queued: true }, 202);
+    await env.BRIEFING_KV.delete(jobKey).catch(() => {});
     return jsonResponse({ error: "메일 발송 요청을 등록하지 못했습니다 (GitHub HTTP " + accepted.status + ")." }, 502);
   } catch {
     return jsonResponse({ error: "메일 발송 서비스에 연결하지 못했습니다." }, 502);
   }
+}
+
+async function attachmentMailJob(request, env) {
+  await requireUpdatePassword(request, env);
+  const body = await request.json().catch(() => null);
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body?.job_id || "")) {
+    return jsonResponse({ error: "발송 요청 번호를 확인해주세요." }, 400);
+  }
+  if (!env.BRIEFING_KV) return jsonResponse({ error: "첨부 발송 요청을 조회할 수 없습니다." }, 503);
+  const key = "attachment-mail:" + body.job_id;
+  const job = await env.BRIEFING_KV.get(key, "json");
+  if (!job) return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+  await env.BRIEFING_KV.delete(key);
+  return new Response(JSON.stringify(job), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
 }
 
 async function archiveIndex(env) {
