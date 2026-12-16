@@ -1042,7 +1042,6 @@ async function cleanupOldData(env, now) {
     env.DB.prepare("DELETE FROM item_ai_summaries WHERE created_at < ?").bind(cutoff),
     env.DB.prepare("DELETE FROM disclosure_documents WHERE fetched_at < ?").bind(cutoff),
     env.DB.prepare("DELETE FROM government_projects WHERE first_seen_at < ?").bind(cutoff),
-    env.DB.prepare("DELETE FROM financial_metrics WHERE first_seen_at < ?").bind(cutoff),
     env.DB.prepare("DELETE FROM newsletter_items WHERE run_id IN (SELECT id FROM newsletter_runs WHERE created_at < ?)").bind(cutoff),
     env.DB.prepare("DELETE FROM newsletter_runs WHERE created_at < ?").bind(cutoff),
     env.DB.prepare("DELETE FROM refresh_runs WHERE started_at < ?").bind(cutoff),
