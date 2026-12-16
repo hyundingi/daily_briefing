@@ -471,6 +471,8 @@ button { border: 0; cursor: pointer; }
 .ai-box { margin-top: 10px; padding: 12px; border-radius: 16px; background: var(--primary-50); color: #4b4646; font-size: 13px; line-height: 1.62; }
 .ai-box p { margin: 0 0 5px; }
 .ai-box p:last-child { margin-bottom: 0; }
+.disclosure-ai-list { display: grid; align-content: start; gap: 5px; margin-bottom: 0; list-style: none; }
+.disclosure-ai-list li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px; overflow-wrap: anywhere; }
 .source-text { margin-top: 10px; color: #5f5655; font-size: 13px; line-height: 1.6; }
 
 .timeline-item, .grant-item { display: flex; gap: 12px; padding: 13px 0; border-top: 1px solid var(--line); }

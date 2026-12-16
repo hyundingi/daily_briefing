@@ -1,6 +1,9 @@
+import { aiSentenceLines } from "./ai-text.js";
+
 export const APP_JS = String.raw`
 (function () {
   var h = React.createElement;
+  var aiSentenceLines = ${aiSentenceLines.toString()};
   var TODAY = new Date().toISOString().slice(0, 10);
   var COMPANIES = ["전체", "동아에스티", "한미약품", "종근당", "유한양행", "녹십자", "제일약품", "대웅제약", "보령", "JW중외제약", "일동제약"];
   var FINANCIAL_COMPANIES = COMPANIES.slice(1);
@@ -1187,7 +1190,7 @@ export const APP_JS = String.raw`
       ),
       h("a", { className: "disclosure-title", href: url, target: "_blank", rel: "noreferrer" }, item.title || item.report_nm || "제목 없음"),
       h("div", { className: "item-meta" }, [item.date || item.rcept_dt || "", item.important ? "중요" : ""].filter(Boolean).join(" · ")),
-      renderAiSummary(item),
+      renderAiSummary(item, true),
       /^\d{14}$/.test(item.receipt_no || "") && /^(?:\[[^\]]+\]\s*)*(?:사업|반기|분기)보고서(?:\s|\(|$)/.test(item.title || "") ?
         h(DisclosureAttachmentMail, { key: item.receipt_no, receiptNo: item.receipt_no }) : null
     );
@@ -1316,7 +1319,7 @@ export const APP_JS = String.raw`
       ),
       h("a", { className: "news-title", href: url, target: "_blank", rel: "noreferrer" }, item.title || "제목 없음"),
       h("div", { className: "item-meta" }, [item.media || item.source || "", formatDateOnly(item.published_at || item.date || item.pub_date || "")].filter(Boolean).join(" · ")),
-      h("p", { className: "news-summary" }, cleanSnippet(item.ai_summary || item.summary || item.description || item.original_text || "주요 내용이 아직 정리되지 않았습니다.")),
+      h("p", { className: "news-summary" }, cleanSnippet(item.ai_summary ? aiSentenceLines(item.ai_summary).join(" ") : (item.summary || item.description || item.original_text || "주요 내용이 아직 정리되지 않았습니다."))),
       h("div", { className: "news-card-actions" },
         relatedCount ? h("span", { className: "related-chip" }, "관련 기사 " + relatedCount + "건") : h("span", { className: "related-chip muted" }, "대표 기사"),
         h("a", { className: "source-link", href: url, target: "_blank", rel: "noreferrer" }, "원문 보기")
@@ -1619,9 +1622,9 @@ export const APP_JS = String.raw`
     var lines = normalized.split(new RegExp("\\n+")).map(cleanMarkdownText).filter(Boolean);
     return lines.map(function (line, index) {
       var match = line.match(/^\[([^\]]+)\]\s*(.*)$/);
-      if (match) return h("article", { className: "ai-strategy-card", key: index }, h("strong", null, match[1]), match[2] ? h("p", null, match[2]) : null);
+      if (match) return h("article", { className: "ai-strategy-card", key: index }, h("strong", null, match[1]), match[2] ? h("p", null, aiSentenceLines(match[2]).join(" ")) : null);
       if (index === 0 && line.indexOf("경영기획팀 R&D 전략 코멘트") >= 0) return h("p", { className: "ai-strategy-kicker", key: index }, line);
-      return h("p", { key: index }, line);
+      return h("p", { key: index }, aiSentenceLines(line).join(" "));
     });
   }
 
@@ -1689,13 +1692,18 @@ function projectLink(item) {
     );
   }
 
-  function renderAiSummary(item) {
+  function renderAiSummary(item, asDisclosure) {
     var aiParts = [item.ai_summary, item.key_points, item.caution].filter(Boolean);
     var fallback = item.ai_briefing || (!aiParts.length ? item.summary : "");
     var text = aiParts.length ? aiParts.join("\n") : fallback;
     if (!text) return null;
-    var lines = String(text).replace(/<br\s*\/?>(\s*)/gi, "\n").split(/\n+/).map(function (line) { return line.trim(); }).filter(Boolean).slice(0, 4);
-    return h("div", { className: "ai-box" }, lines.map(function (line, index) { return h("p", { key: index }, line); }));
+    var lines = aiSentenceLines(text);
+    if (asDisclosure) {
+      return h("ul", { className: "ai-box disclosure-ai-list", role: "list" }, lines.map(function (line, index) {
+        return h("li", { key: index }, h("span", { "aria-hidden": "true" }, "-"), h("span", null, line));
+      }));
+    }
+    return h("div", { className: "ai-box" }, lines.slice(0, 4).map(function (line, index) { return h("p", { key: index }, line); }));
   }
 
   function Ticker(props) {

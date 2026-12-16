@@ -2,6 +2,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { APP_JS } from "./app.js";
 import { renderPage as renderReactPage } from "./page.js";
 import { APP_CSS } from "./styles.js";
+import { aiSentenceLines } from "./ai-text.js";
 
 const DART_VIEWER_URL = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=";
 const DART_LIST_URL = "https://opendart.fss.or.kr/api/list.json";
@@ -9,6 +10,7 @@ const DART_DOCUMENT_URL = "https://opendart.fss.or.kr/api/document.xml";
 const DART_FINANCIAL_URL = "https://opendart.fss.or.kr/api/fnlttSinglAcnt.json";
 const NAVER_NEWS_URL = "https://naverapihub.apigw.ntruss.com/search/v1/news";
 const GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
+const AI_WRITING_STYLE = "한국어 분석 문장은 군더더기 없이 짧게 쓰고 '~다.', '~했다.', '~확인했음', '~확인 필요'처럼 마무리합니다. '~습니다', '~하세요', '~것으로 보입니다' 같은 존댓말과 서론은 피합니다. 원문 제목, 고유명사, 수치와 직접 인용은 그대로 둡니다.";
 const BIZINFO_API_URL = "https://www.bizinfo.go.kr/uss/rss/bizinfoApi.do";
 const NTIS_RSS_URL = "http://www.ntis.go.kr/rndgate/unRndRss.xml";
 const GOOGLE_CALENDAR_EVENTS_URL = "https://www.googleapis.com/calendar/v3/calendars/{calendarId}/events";
@@ -503,6 +505,7 @@ async function rdStrategyAnalysis(request, env) {
       "NTIS 과제 집계 데이터를 보고 경영기획팀 실무자가 바로 쓸 수 있는 전략 코멘트를 한국어로 작성합니다.",
       "단순 순위 나열이 아니라 왜 봐야 하는지, 어떤 기관/분야를 우선 모니터링해야 하는지, 공고 탭에서 무엇을 이어서 확인해야 하는지 씁니다.",
       "과장하지 말고 제공된 데이터 안에서만 판단합니다.",
+      AI_WRITING_STYLE,
       "4개 bullet 이내, 각 bullet은 1~2문장으로 작성합니다."
     ],
     filter: {
@@ -810,9 +813,9 @@ function renderNewsletterCompany(company, items) {
 }
 
 function renderNewsletterItem(item) {
-  const ai = [item.ai_summary, item.key_points, item.caution].flatMap((value) => String(value || "").replace(/<br\s*\/?>/gi, "\n").split(/\n+/)).map(clean).filter(Boolean).slice(0, 3);
+  const ai = [item.ai_summary, item.key_points, item.caution].flatMap(aiSentenceLines).map(clean).filter(Boolean);
   const fallback = item.type === "news" ? clean(item.excerpt) : "";
-  const body = ai.length ? ai.join("<br>") : fallback;
+  const body = ai.length ? (item.type === "disclosure" ? ai.map((line) => "- " + line) : ai.slice(0, 3)).join("<br>") : fallback;
   return `<article style="border-top:1px solid #eee3d4;padding:14px 0 12px;">
     <div style="margin-bottom:8px;"><span style="display:inline-block;padding:5px 9px;border-radius:999px;background:#f3efe7;color:#665f57;font-size:12px;font-weight:800;">${escapeHtml(item.category)}</span>${item.important ? ' <span style="display:inline-block;padding:5px 9px;border-radius:999px;background:#fff3d5;color:#8a5b00;font-size:12px;font-weight:800;">중요</span>' : ""}</div>
     <a href="${escapeHtml(item.link)}" style="color:#241f1a;text-decoration:none;font-size:17px;font-weight:800;line-height:1.45;">${escapeHtml(item.title)}</a>
@@ -2214,6 +2217,7 @@ async function analyze(env, disclosures, news, diagnostics) {
       "수상, 행사, 단순 홍보는 중요도를 낮게 판단합니다.",
       "계약, 기술이전, 임상 단계 변화, 품목허가, 실적, 투자, M&A, 소송, 품질/안전, 경영권, 대규모 공급은 주의 깊게 봅니다.",
       "제공된 데이터에 없는 사실은 추정하지 않습니다.",
+      AI_WRITING_STYLE,
     ],
     output_format: {
       companies: [
@@ -2316,6 +2320,8 @@ async function analyzeItems(env, disclosures, news, diagnostics) {
       "원문에서 금액, 상대방, 일정, 사유, 영향이 확인되면 구체적으로 적습니다.",
       "원문에서 확인되지 않는 내용은 추정하지 말고 caution에 '원문 표/첨부의 세부 항목 확인 필요'처럼 확인 행동만 씁니다.",
       "summary는 한 문장, key_points는 핵심 내용 1~2문장, caution은 확인할 점이 있을 때만 한 문장으로 씁니다.",
+      AI_WRITING_STYLE,
+      "공시 요약 문장 사이에는 마침표와 공백을 넣습니다. 목록 기호는 화면에서 붙이므로 출력에는 넣지 않습니다.",
     ],
     output_format: {
       items: [
@@ -2374,9 +2380,9 @@ function normalizeItemSummaries(parsed, inputItems, model) {
       item_id: source.item_id,
       company: source.company,
       title: source.title,
-      summary: clean(row.summary),
-      key_points: clean(row.key_points),
-      caution: clean(row.caution),
+      summary: aiSentenceLines(row.summary).map(clean).join("\n"),
+      key_points: aiSentenceLines(row.key_points).map(clean).join("\n"),
+      caution: aiSentenceLines(row.caution).map(clean).join("\n"),
       generated_by: "gemini",
       model,
     });
