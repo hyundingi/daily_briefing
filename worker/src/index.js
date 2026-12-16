@@ -284,14 +284,18 @@ async function disclosureAttachments(request, env, receiptNo) {
   let attachments;
   try {
     const response = await fetch(DART_VIEWER_URL + receiptNo, {
-      redirect: "error",
-      headers: { "Accept": "text/html" },
+      headers: {
+        "Accept": "text/html,application/xhtml+xml",
+        "User-Agent": "Mozilla/5.0 competitor-newsletter/1.0",
+      },
       signal: AbortSignal.timeout(12000),
     });
-    if (!response.ok) throw new Error("DART viewer request failed");
+    if (!response.ok) return jsonResponse({ error: "DART 첨부 목록 조회 실패 (HTTP " + response.status + ")." }, 502);
     const html = await response.text();
     const menu = html.match(/<select\b[^>]*\bid=["']att["'][^>]*>([\s\S]*?)<\/select>/i);
-    if (!menu && !html.includes("openPdfDownload(")) throw new Error("DART viewer markup was not recognized");
+    if (!menu && !html.includes("openPdfDownload(")) {
+      return jsonResponse({ error: "DART가 공시 화면 대신 다른 페이지를 반환했습니다." }, 502);
+    }
     const documents = new Map();
     for (const option of (menu?.[1] || "").matchAll(/<option\b[^>]*\bvalue=["']([^"']*)["'][^>]*>([\s\S]*?)<\/option>/gi)) {
       const params = new URLSearchParams(decodeHtmlEntities(option[1]));
@@ -302,7 +306,8 @@ async function disclosureAttachments(request, env, receiptNo) {
       }
     }
     attachments = [...documents.values()];
-  } catch {
+  } catch (error) {
+    console.warn("dart_attachment_lookup_failed", receiptNo, String(error?.message || error).slice(0, 160));
     return jsonResponse({ error: "DART 첨부 목록을 확인하지 못했습니다." }, 502);
   }
   if (!sending) return jsonResponse({ ...disclosure, attachments });
