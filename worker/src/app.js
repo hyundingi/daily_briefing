@@ -5,7 +5,9 @@ export const APP_JS = String.raw`
 (function () {
   var h = React.createElement;
   var aiSentenceLines = ${aiSentenceLines.toString()};
-  var newsExplorer = (${createNewsExplorer.toString()})();
+  var newsExplorer = (function (__name) {
+    return (${createNewsExplorer.toString()})();
+  })(function (fn) { return fn; });
   var TODAY = new Date().toISOString().slice(0, 10);
   var COMPANIES = ["전체", "동아에스티", "한미약품", "종근당", "유한양행", "녹십자", "제일약품", "대웅제약", "보령", "JW중외제약", "일동제약"];
   var FINANCIAL_COMPANIES = COMPANIES.slice(1);
