@@ -5,6 +5,7 @@ import { APP_CSS } from "./styles.js";
 import { aiSentenceLines } from "./ai-text.js";
 import { OFFICIAL_NEWS_FEEDS, parseOfficialNewsFeed } from "./official-news.js";
 import { INDUSTRY_NEWS_SEARCHES, industryNewsLinkKey, isIndustryNewsArticle, matchesIndustryNews } from "./industry-news.js";
+import { existingNewsForIssues, incomingNews, newsIssueStatements, planNewsIssues } from "./news-storage.js";
 
 const DART_VIEWER_URL = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=";
 const DART_LIST_URL = "https://opendart.fss.or.kr/api/list.json";
@@ -170,6 +171,15 @@ async function refresh(request, env) {
   await env.BRIEFING_KV.put("lock:refresh", JSON.stringify({ started_at: new Date().toISOString() }), { expirationTtl: 300 });
   try {
     const newsScope = new URL(request.url).searchParams.get("scope");
+    if (newsScope === "news-prune") {
+      if (!env.DB) return jsonResponse({ ok: false, error: "D1 DB가 연결되어 있지 않습니다." }, 503);
+      const now = new Date();
+      const existing = await existingNewsForIssues(env.DB, [], now, kstTimestamp, true);
+      const plan = planNewsIssues(existing, [], TARGET_COMPANIES.map((company) => company.name), newsFromDb);
+      const apply = new URL(request.url).searchParams.get("apply") === "1";
+      if (apply) await env.DB.batch(newsIssueStatements(env.DB, plan, now, kstTimestamp(now)));
+      return jsonResponse({ ok: true, applied: apply, articles: existing.length, issues: plan.representativeCount, discarded: plan.discardedCount, discarded_links: plan.discardedLinks.length });
+    }
     if (newsScope === "official-news" || newsScope === "industry-news") {
       if (!env.DB) return jsonResponse({ ok: false, error: "D1 DB가 연결되어 있지 않습니다." }, 503);
       return await refreshWithD1(env, { newsScope, includeGovernmentProjects: false });
@@ -428,12 +438,16 @@ async function refreshWithD1(env, options = {}) {
   if (!options.newsScope) await cleanupOldData(env, now);
 
   const newDisclosures = await filterNewRows(env.DB, "disclosures", collectedDisclosures, disclosureKey);
-  const newNews = await filterNewRows(env.DB, "news_articles", collectedNews, newsKey);
+  const candidates = collectedNews.map((item) => {
+    const link = industryNewsLinkKey(item.link);
+    return { ...item, id: item.id || (link ? `press:${link}` : newsKey(item)) };
+  });
+  const newNews = await incomingNews(env.DB, candidates, now.getTime());
+  const existingNews = await existingNewsForIssues(env.DB, newNews, now, kstTimestamp);
+  const newsPlan = planNewsIssues(existingNews, newNews, TARGET_COMPANIES.map((company) => company.name), newsFromDb);
+  diagnostics.push({ step: "news_issues", status: "ok", discarded: newsPlan.discardedCount, new_retained: newsPlan.newRows.length });
   const newGovernmentProjects = await filterNewRows(env.DB, "government_projects", collectedGovernmentProjects, governmentProjectKey);
-  const added = { disclosures: newDisclosures.length, news: newNews.length, government_projects: newGovernmentProjects.length };
-  const newIndustryNews = newNews.filter((item) => item.source_type === "industry");
-  const summaryNews = [...newNews.filter((item) => item.source_type !== "industry"), ...newIndustryNews.slice(0, 12)];
-  const itemSummaries = added.disclosures || added.news ? await analyzeItems(env, newDisclosures, summaryNews, diagnostics) : [];
+  const added = { disclosures: newDisclosures.length, news: newsPlan.newRows.length, government_projects: newGovernmentProjects.length };
 
   const statements = [];
   for (const item of collectedDisclosures) {
@@ -442,22 +456,30 @@ async function refreshWithD1(env, options = {}) {
       ON CONFLICT(id) DO UPDATE SET category=excluded.category, title=excluded.title, note=excluded.note, link=excluded.link, score=excluded.score, important=excluded.important, last_seen_at=excluded.last_seen_at`)
       .bind(disclosureKey(item), item.company, item.category, item.title, item.receipt_no, item.date, item.is_revision ? 1 : 0, item.note, item.link, item.score || 0, item.important ? 1 : 0, nowText, nowText));
   }
-  for (const item of collectedNews) {
-    statements.push(env.DB.prepare(`INSERT INTO news_articles (id, company, category, title, summary, link, media, published_at, important, first_seen_at, last_seen_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET category=excluded.category, title=excluded.title, summary=excluded.summary, link=excluded.link, media=excluded.media, published_at=excluded.published_at, important=excluded.important, last_seen_at=excluded.last_seen_at`)
-      .bind(newsKey(item), item.company, item.category, item.title, item.summary, item.link, item.media, item.published_at, item.important ? 1 : 0, nowText, nowText));
-  }
+  statements.push(...newsIssueStatements(env.DB, newsPlan, now, nowText));
   for (const item of collectedGovernmentProjects) {
     statements.push(governmentProjectStatement(env, item, nowText));
   }
-  statements.push(...itemSummaryStatements(env, itemSummaries, nowText));
-  statements.push(env.DB.prepare("INSERT INTO refresh_runs (id, started_at, finished_at, disclosure_count, news_count, new_disclosure_count, new_news_count, diagnostics_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .bind(runId, kstTimestamp(startedAt), nowText, collectedDisclosures.length, collectedNews.length, added.disclosures, added.news, JSON.stringify(diagnostics)));
-  if (statements.length) await env.DB.batch(statements);
+  await env.DB.batch(statements);
+  const summaryNews = await recentRepresentativeNewsWithoutSummary(env, now);
+  const itemSummaries = await analyzeItems(env, newDisclosures, summaryNews, diagnostics);
+  const finishedAt = kstTimestamp(new Date());
+  const completed = itemSummaryStatements(env, itemSummaries, finishedAt);
+  completed.push(env.DB.prepare("INSERT INTO refresh_runs (id, started_at, finished_at, disclosure_count, news_count, new_disclosure_count, new_news_count, diagnostics_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(runId, kstTimestamp(startedAt), finishedAt, collectedDisclosures.length, collectedNews.length, added.disclosures, added.news, JSON.stringify(diagnostics)));
+  await env.DB.batch(completed);
 
-  const briefing = await latestBriefingFromD1(env, nowText, diagnostics);
+  const briefing = await latestBriefingFromD1(env, finishedAt, diagnostics);
   return jsonResponse({ ok: true, briefing, added });
+}
+
+async function recentRepresentativeNewsWithoutSummary(env, now) {
+  const cutoff = kstTimestamp(addDays(now, -7));
+  const rows = await env.DB.prepare(`SELECT n.* FROM news_articles n
+    WHERE n.issue_id IS NOT NULL AND n.is_representative=1 AND n.first_seen_at >= ? AND LENGTH(TRIM(COALESCE(n.summary,''))) > 0
+      AND NOT EXISTS (SELECT 1 FROM item_ai_summaries s WHERE s.item_type='news' AND s.item_id=n.id)
+    ORDER BY n.first_seen_at DESC, n.published_at DESC LIMIT 12`).bind(cutoff).all();
+  return rows.results.map(newsFromDb);
 }
 
 async function refreshGovernmentProjects(request, env) {
@@ -626,8 +648,9 @@ async function missingSummaryItems(env, limit) {
       UNION ALL
       SELECT 'news' AS item_type, id, company, category, title, COALESCE(summary, '') AS body, link, media, published_at, NULL AS receipt_no, NULL AS disclosure_date, 0 AS is_revision, 0 AS score, important, COALESCE(published_at, first_seen_at) AS sort_at
       FROM news_articles n
-      WHERE NOT EXISTS (SELECT 1 FROM item_ai_summaries s WHERE s.item_type = 'news' AND s.item_id = n.id)
-        AND (n.id NOT LIKE 'official:%' OR LENGTH(COALESCE(n.summary, '')) > 0)
+      WHERE n.issue_id IS NOT NULL AND n.is_representative=1
+        AND NOT EXISTS (SELECT 1 FROM item_ai_summaries s WHERE s.item_type = 'news' AND s.item_id = n.id)
+        AND LENGTH(TRIM(COALESCE(n.summary, ''))) > 0
     )
     ORDER BY sort_at DESC, company ASC, title ASC
     LIMIT ?`).bind(limit).all();
@@ -647,16 +670,18 @@ async function missingSummaryItems(env, limit) {
 async function countMissingItemSummaries(env) {
   const row = await env.DB.prepare(`SELECT
       (SELECT COUNT(*) FROM disclosures d WHERE NOT EXISTS (SELECT 1 FROM item_ai_summaries s WHERE s.item_type = 'disclosure' AND s.item_id = d.id)) +
-      (SELECT COUNT(*) FROM news_articles n WHERE NOT EXISTS (SELECT 1 FROM item_ai_summaries s WHERE s.item_type = 'news' AND s.item_id = n.id)
-        AND (n.id NOT LIKE 'official:%' OR LENGTH(COALESCE(n.summary, '')) > 0)) AS count`).first();
+      (SELECT COUNT(*) FROM news_articles n WHERE n.issue_id IS NOT NULL AND n.is_representative=1
+        AND NOT EXISTS (SELECT 1 FROM item_ai_summaries s WHERE s.item_type = 'news' AND s.item_id = n.id)
+        AND LENGTH(TRIM(COALESCE(n.summary, ''))) > 0) AS count`).first();
   return row ? Number(row.count || 0) : 0;
 }
 
 function itemSummaryStatements(env, summaries, nowText) {
   return summaries.filter((row) => row.generated_by === "gemini").map((item) => env.DB.prepare(`INSERT INTO item_ai_summaries (item_type, item_id, company, title, summary, key_points, caution, generated_by, model, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ? <> 'news' OR EXISTS
+        (SELECT 1 FROM news_articles WHERE id = ? AND is_representative = 1)
       ON CONFLICT(item_type, item_id) DO UPDATE SET summary=excluded.summary, key_points=excluded.key_points, caution=excluded.caution, generated_by=excluded.generated_by, model=excluded.model, created_at=excluded.created_at`)
-    .bind(item.item_type, item.item_id, item.company, item.title, item.summary, item.key_points, item.caution, item.generated_by, item.model || "", nowText));
+    .bind(item.item_type, item.item_id, item.company, item.title, item.summary, item.key_points, item.caution, item.generated_by, item.model || "", nowText, item.item_type, item.item_id));
 }
 
 async function importNewsletterArchive(request, env) {
@@ -763,7 +788,7 @@ async function newsletterNewsItems(env, since, disclosureCount) {
   const rows = await env.DB.prepare(`SELECT n.*, s.summary AS ai_summary, s.key_points, s.caution
     FROM news_articles n
     LEFT JOIN item_ai_summaries s ON s.item_type = 'news' AND s.item_id = n.id
-    WHERE n.first_seen_at > ? AND n.id NOT LIKE 'official:%' AND n.id NOT LIKE 'industry:%'
+    WHERE n.first_seen_at > ? AND n.is_representative=1 AND n.id NOT LIKE 'official:%' AND n.id NOT LIKE 'industry:%'
     ORDER BY n.important DESC, n.published_at DESC, n.company ASC
     LIMIT ?`).bind(since, disclosureCount ? 12 : 16).all();
   const all = (rows.results || []).map((row) => ({
@@ -1096,7 +1121,7 @@ function disclosureFromDb(row) {
 
 function newsFromDb(row) {
   const sourceType = row.id.startsWith("official:") ? "official" : row.id.startsWith("industry:") ? "industry" : "press";
-  return { id: row.id, type: "news", source_type: sourceType, company: row.company, category: row.category, title: row.title, summary: row.summary, link: row.link, media: row.media, published_at: row.published_at, important: !!row.important };
+  return { id: row.id, type: "news", source_type: sourceType, company: row.company, category: row.category, title: row.title, summary: row.summary, link: row.link, media: row.media, published_at: row.published_at, important: !!row.important, issue_id: row.issue_id, is_representative: row.is_representative !== 0 };
 }
 
 async function reuseExistingGovernmentProjectIds(db, rows) {
@@ -2772,7 +2797,7 @@ function disclosureKey(item) {
 }
 
 function newsKey(item) {
-  if ((item?.source_type === "official" || item?.source_type === "industry") && item.id) return item.id;
+  if (item?.id) return item.id;
   return item ? `${item.company || ""}:${normalize(item.title || "")}` : "";
 }
 

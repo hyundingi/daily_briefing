@@ -477,9 +477,7 @@ button { border: 0; cursor: pointer; }
 .news-related a:hover { text-decoration: underline; }
 .news-view-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .news-view-bar { justify-content: space-between; margin: 4px 0 14px; }
-.news-tab-list { display: inline-flex; gap: 3px; padding: 4px; border: 1px solid var(--line); border-radius: 13px; background: var(--primary-50); }
-.news-tab-list button { padding: 8px 13px; border: 0; border-radius: 9px; background: transparent; color: var(--primary-900); font-weight: 850; cursor: pointer; }
-.news-tab-list button[aria-pressed="true"], .news-category-bar button[aria-pressed="true"], .news-week-days button[aria-pressed="true"], .news-month-dialog button[aria-pressed="true"] { background: var(--primary-800); color: #fff; border-color: var(--primary-800); }
+.news-category-bar button[aria-pressed="true"], .news-week-days button[aria-pressed="true"], .news-month-dialog button[aria-pressed="true"] { background: var(--primary-800); color: #fff; border-color: var(--primary-800); }
 .news-filter-bar { display: grid; grid-template-columns: minmax(0, 340px) auto; justify-content: space-between; gap: 8px; margin: 13px 0; }
 .news-filter-bar .field { min-width: 0; font-size: 14px; }
 .news-week { display: grid; gap: 8px; min-width: 0; padding: 9px; border: 1px solid var(--line); border-radius: 14px; }

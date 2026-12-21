@@ -1,11 +1,11 @@
 import { aiSentenceLines } from "./ai-text.js";
-import { NEWS_EXPLORER_JS } from "./news-explorer.js";
+import { createNewsExplorer } from "./news-explorer.js";
 
 export const APP_JS = String.raw`
 (function () {
   var h = React.createElement;
   var aiSentenceLines = ${aiSentenceLines.toString()};
-  var newsExplorer = (${NEWS_EXPLORER_JS})();
+  var newsExplorer = (${createNewsExplorer.toString()})();
   var TODAY = new Date().toISOString().slice(0, 10);
   var COMPANIES = ["전체", "동아에스티", "한미약품", "종근당", "유한양행", "녹십자", "제일약품", "대웅제약", "보령", "JW중외제약", "일동제약"];
   var FINANCIAL_COMPANIES = COMPANIES.slice(1);
@@ -164,7 +164,7 @@ export const APP_JS = String.raw`
 
     var disclosures = sortItems((data && data.disclosures) || []);
     var news = sortItems((data && data.news) || []);
-    var dashboardNews = news.filter(function (item) { return item.source_type !== "official" && item.source_type !== "industry"; });
+    var dashboardNews = news.filter(function (item) { return item.source_type !== "official" && item.source_type !== "industry" && item.is_representative !== false; });
     var grants = ((data && data.government_projects) || []).slice().sort(compareGrants);
     var financials = (data && data.financial_metrics) || [];
     var managementReports = (data && data.management_reports) || {};
@@ -1164,7 +1164,7 @@ export const APP_JS = String.raw`
   }
 
   function NewsPage(props) {
-    var filtersState = React.useState({ view: "focus", company: "", category: "", query: "", period: "calendarWeek", date: "", calendarDay: "", order: "latest" });
+    var filtersState = React.useState({ company: "", category: "", query: "", period: "calendarWeek", date: "", calendarDay: "", order: "latest" });
     var filters = filtersState[0];
     var setFilters = filtersState[1];
     var pageSize = 24;
@@ -1180,7 +1180,7 @@ export const APP_JS = String.raw`
     var end = filters.period === "date" ? filters.date : filters.period === "any" ? "" : (weekEnd < today ? weekEnd : today);
     var rows = newsExplorer.browse(index, {
       company: filters.company, category: filters.category, query: filters.query.trim().toLowerCase(), start: start, end: end
-    }, filters.view, sourcePriority);
+    });
     if (filters.order === "company") rows.sort(function (a, b) {
       return companyIndex(a.companies[0]) - companyIndex(b.companies[0]) ||
         (a.companies[0] || "").localeCompare(b.companies[0] || "", "ko") || (b.time || 0) - (a.time || 0);
@@ -1208,11 +1208,7 @@ export const APP_JS = String.raw`
     return h("section", { className: "panel" }, h("div", { className: "panel-inner" },
       h(PanelHead, { title: "뉴스" }),
       h("div", { className: "news-view-bar" },
-        h("div", { className: "news-tab-list", role: "group", "aria-label": "뉴스 보기 방식" },
-          [["focus", "핵심 이슈"], ["all", "전체 기사"]].map(function (mode) {
-            return h("button", { key: mode[0], type: "button", "aria-pressed": filters.view === mode[0], onClick: function () { change({ view: mode[0] }); } }, mode[1]);
-          })),
-        h("span", { className: "item-meta", role: "status" }, rows.length + (filters.view === "focus" ? "개 이슈" : "건의 기사"))
+        h("span", { className: "item-meta", role: "status" }, rows.length + "개 이슈")
       ),
       h("div", { className: "news-week", role: "group", "aria-label": "주간 발행일 달력" },
         h("div", { className: "news-week-heading" },
@@ -1248,10 +1244,9 @@ export const APP_JS = String.raw`
       ),
       rows.length
         ? h("div", { className: "news-grid" }, rows.slice(0, limit).map(function (row) {
-          return h(NewsCard, { key: filters.view + ":" + newsCardKey(row.article.item), row: row });
+          return h(NewsCard, { key: newsCardKey(row.article.item), row: row });
         }))
-        : h("div", { className: "empty" }, filters.view === "focus" ? "조건에 맞는 핵심 이슈가 없습니다." : "조건에 맞는 뉴스가 없습니다.",
-          filters.view === "focus" ? h("button", { className: "ghost-button", type: "button", onClick: function () { change({ view: "all" }); } }, "전체 기사 보기") : null),
+        : h("div", { className: "empty" }, "조건에 맞는 뉴스가 없습니다."),
       rows.length > limit ? h("div", { className: "news-more" }, h("button", { className: "ghost-button", type: "button", onClick: function () { setLimit(limit + pageSize); } }, "더 보기 (" + Math.min(limit, rows.length) + "/" + rows.length + ")")) : null
     ));
   }
