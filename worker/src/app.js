@@ -1447,10 +1447,11 @@ export const APP_JS = String.raw`
     var excerpt = cleanSnippet(item.summary || item.description || item.original_text || "");
     return h("article", { className: "news-card" },
       h("div", { className: "news-card-top" },
-        h("div", { className: "news-company-chips" }, official ? h("span", { className: "news-agency-badge" }, "공식 자료") : null, row.companies.map(function (company) {
+        h("span", { className: "news-category" }, row.article.category),
+        official ? h("span", { className: "news-agency-badge" }, "공식 자료") : null,
+        row.companies.map(function (company) {
           return h("span", { className: "company-chip", key: company, style: { backgroundColor: COMPANY_COLORS[company] || "#94403c" } }, company);
-        })),
-        h("span", { className: "news-category" }, row.article.category)
+        })
       ),
       h("a", { className: "news-title", href: url, target: "_blank", rel: "noreferrer" }, item.title || "제목 없음"),
       h("div", { className: "item-meta" }, [item.media || item.source ? "출처: " + (item.media || item.source) : "", row.article.day].filter(Boolean).join(" · ")),

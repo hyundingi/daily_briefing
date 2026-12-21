@@ -457,13 +457,12 @@ button { border: 0; cursor: pointer; }
 .company-chip { display: inline-flex; align-items: center; padding: 6px 10px; border-radius: 999px; color: #fff; font-size: 12px; font-weight: 900; }
 .item-title { display: block; margin: 10px 0 8px; font-size: 15px; line-height: 1.45; font-weight: 950; letter-spacing: -0.025em; }
 .news-card { min-width: 0; padding: 16px; border-radius: 22px; background: rgba(255,255,255,0.76); border: 1px solid rgba(234,223,221,0.82); box-shadow: 0 14px 32px rgba(91,73,70,0.06); }
-.news-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.news-card-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-bottom: 10px; }
 .news-category { padding: 5px 8px; border-radius: 999px; background: var(--primary-50); color: var(--primary-900); font-size: 10px; font-weight: 900; }
 .news-title { display: block; color: var(--text); text-decoration: none; font-size: 18px; line-height: 1.43; font-weight: 950; letter-spacing: -0.025em; overflow-wrap: anywhere; }
 .news-title:hover { color: var(--primary-800); text-decoration: underline; }
 .news-summary { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; min-height: 63px; margin: 10px 0 12px; color: #5f5655; font-size: 13px; line-height: 1.6; }
 .news-card-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 11px; }
-.news-company-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .news-agency-badge { padding: 4px 8px; border: 1px solid #c9dcdb; border-radius: 999px; background: #eef7f6; color: #215a55; font-size: 12px; font-weight: 850; }
 .news-excerpt-label { color: var(--muted); font-size: 11px; font-weight: 850; }
 .news-points { display: grid; gap: 6px; margin: 10px 0; padding-left: 1.25em; color: #5f5655; font-size: 15px; line-height: 1.6; }
