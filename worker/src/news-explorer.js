@@ -45,6 +45,16 @@ export function createNewsExplorer() {
     ["trial-result", /(?:임상(?:시험)?\s*[1-4][ab]?\s*상|[1-4][ab]?\s*상\s*임상(?:시험)?).{0,18}(?:결과|톱\s*라인|탑\s*라인)(?:를|을)?\s*(?:발표했|공개했|발표하였|공개하였)/i],
     ["recall", /(?:자진\s*|자율\s*)?회수(?:를|조치를)?\s*(?:결정했|명령했|실시했|시작했)/],
   ];
+  const renewablePower = /재생\s*에너지|친환경\s*전력|녹색\s*전력/;
+  const facilityLabel = /제조\s*센터|생산\s*센터|스마트\s*플랜트|제조\s*공장|공장|사업장/;
+  const genericSites = new Set(["국내", "해외", "신규", "기존", "전국", "주요", "생산", "제조", "물류", "연구", "지방", "친환경", "핵심", "회사", "모든"]);
+  const facilityStages = [
+    ["facility-completion", /준공(?!\s*(?:을\s*)?(?:예정|계획|목표|검토|앞두|예고))|건설(?:을|이)?\s*완료/],
+    ["facility-expansion", /증설(?:을|이)?\s*(?:완료|마쳤)/],
+    ["facility-start", /(?:가동|생산)(?:을|이)?\s*(?:개시|시작)(?!\s*(?:예정|계획|목표))/],
+    ["facility-stop", /(?:가동|생산)(?:을|이)?\s*(?:중단|정지)(?!\s*(?:예정|계획|검토))/],
+    ["facility-restart", /(?:가동|생산)(?:을|이)?\s*재개(?!\s*(?:예정|계획|목표))/],
+  ];
 
   function outletKey(item) {
     const media = String(item.media || item.source || "").trim().toLowerCase();
@@ -132,6 +142,75 @@ export function createNewsExplorer() {
     return [...new Set([...names, ...codes])];
   }
 
+  function facilityNames(text, companies) {
+    for (const company of companies) text = text.replaceAll(company, " ");
+    const names = new Set();
+    const sites = new RegExp(`(?<![가-힣])([가-힣]{2,5}(?:(?:\\s*[·ㆍ,/]\\s*|[과와]\\s+|\\s+이어\\s+)[가-힣]{2,5}){0,2})\\s*(?:${facilityLabel.source})`, "g");
+    for (const match of text.matchAll(sites)) {
+      for (const name of match[1].split(/\s*[·ㆍ,/]|[과와]\s+|\s+이어\s+/).map((part) => part.trim())) {
+        if (name && !genericSites.has(name)) names.add(name);
+      }
+    }
+    // Some headlines omit the shared facility label before naming a pair of sites.
+    if (!names.size) {
+      const pair = /(?<![가-힣])([가-힣]{2,4})\s*[·ㆍ]\s*([가-힣]{2,4}?)(?:에서|까지|에)?\s*(?=재생\s*에너지|친환경\s*전력|녹색\s*전력)/g;
+      for (const match of text.matchAll(pair)) {
+        if (!genericSites.has(match[1]) && !genericSites.has(match[2])) {
+          names.add(match[1]);
+          names.add(match[2]);
+        }
+      }
+    }
+    return [...names].sort();
+  }
+
+  function renewableStage(text, headline) {
+    const supply = new RegExp(`(?:${renewablePower.source})(?:\\s*(?:전력|전기))?(?:을|를|의)?\\s*(?:본격적으로\\s*)?(?:공급|도입)(?:을|이)?\\s*(.*)`, "i").exec(text);
+    if (supply) {
+      const tail = supply[1];
+      const stage = /^(재개|중단|확대|개시|시작|완료|본격화)/.exec(tail)?.[1] || "";
+      const afterStage = tail.slice(stage.length).trimStart();
+      if (/^(?:을\s*|를\s*)?(?:예정|계획|목표|검토|추진|예고|위해|앞두)/.test(afterStage)) return "renewable-plan";
+      if (stage === "재개") return "renewable-resume";
+      if (stage === "중단") return "renewable-stop";
+      if (stage === "확대") return /^(?:했|됐다|했다|완료|시행)/.test(afterStage) ? "renewable-expand" : "";
+      if (stage || /^(?:하며|해\s|했다)/.test(tail)) return "renewable-start";
+      if (headline && /^(?:$|[.,…⋯-]|20\d{2}|RE\s*100|탄소중립)/i.test(tail)) return "renewable-start";
+    }
+    if (renewablePower.test(text) && /전환\s*착수(?!\s*(?:예정|계획))|전력.{0,28}전환하기\s*시작했/.test(text)) return "renewable-start";
+    if (renewablePower.test(text) && /(?:목표|계획|로드맵)(?:을|를)?\s*(?:발표했|공개했|수립했)(?!던)/.test(text)) return "renewable-plan";
+    return "";
+  }
+
+  function operationsEvidence(title, excerpt, titleCompanies, knownCompanies, day) {
+    if (!day || /\broundup\b|브리핑|^\[제약\+\]|(?:\s|[.,…])[외外]\s*$/.test(title)) return null;
+    const phrases = excerpt.slice(0, 240).split(/(?<=[.!?])\s+|[\r\n]+/u).slice(0, 2);
+    const titleSites = facilityNames(title, titleCompanies);
+    const energy = renewablePower.test(title) || (/RE\s*100|탄소중립/i.test(title) && renewablePower.test(excerpt));
+    if (!energy && !facilityLabel.test(title)) return null;
+    for (const [text, headline] of [[title, true], ...phrases.map((phrase) => [phrase, false])]) {
+      if (!text) continue;
+      const names = headlineCompanies(text, knownCompanies);
+      const owners = names.length ? names : titleCompanies;
+      if (owners.length !== 1 || (titleCompanies.length && !titleCompanies.includes(owners[0]))) continue;
+      const kind = energy ? renewableStage(text, headline) : facilityStages.find(([, pattern]) => pattern.test(text))?.[0];
+      if (!kind) continue;
+      if (!headline && energy && /(?:공급|도입|전환)\s*(?:계획|목표|예정|검토)/.test(title) && kind !== "renewable-plan") continue;
+      if (!headline && !energy && /(?:준공|증설|가동|생산).{0,6}(?:예정|계획|목표|검토|앞두)/.test(title)) continue;
+      const namedSites = facilityNames(text, owners);
+      if (namedSites.length && titleSites.length && namedSites.some((site) => !titleSites.includes(site))) continue;
+      let sites = namedSites.length ? namedSites : titleSites;
+      if (!sites.length && headline && kind === "renewable-start") {
+        const support = phrases.find((phrase) => renewablePower.test(phrase) && headlineCompanies(phrase, knownCompanies).join() === owners[0] &&
+          facilityNames(phrase, owners).length > 0 && !/(?:공급|도입|전환)\s*(?:예정|목표|계획|검토)/.test(phrase));
+        if (support) sites = facilityNames(support, owners);
+      }
+      if (!sites.length) continue;
+      return { company: owners[0], subjects: [sites.join("·")], kind, date: "", authority: "", scope: "", publicationDay: true };
+    }
+    return null;
+  }
+
   function excerptEvidence(title, excerpt, titleCompanies, knownCompanies, day, titleEvent) {
     if (!day || !excerpt) return null;
     const sentences = excerpt.slice(0, 240).split(/(?<=[.!?])\s+|[\r\n]+/u).slice(0, 2);
@@ -174,6 +253,7 @@ export function createNewsExplorer() {
     if (left.authority && right.authority && left.authority !== right.authority) return false;
     const rightScope = right.scope.split("|");
     if (left.scope.split("|").some((value, index) => value && rightScope[index] && value !== rightScope[index])) return false;
+    if (left.publicationDay && right.publicationDay) return a.day === b.day;
     return Boolean(left.date && left.date === right.date || left.authority && left.authority === right.authority && a.day === b.day);
   }
 
@@ -232,11 +312,12 @@ export function createNewsExplorer() {
     const event = events.find((rule) => rule[2].test(title));
     const titleHint = hints.find((rule) => rule[1].test(title));
     const excerptHint = hints.find((rule) => rule[1].test(excerpt));
-    const category = (item.source_type === "official" || item.source_type === "industry") && categories.includes(item.category)
-      ? item.category : categories[event?.[1] ?? titleHint?.[0] ?? excerptHint?.[0] ?? 6];
     const time = published(item);
     const day = time === null ? "" : dayKey(time);
-    const evidence = excerptEvidence(title, excerpt, companies, knownCompanies, day, event?.[0]);
+    const operations = operationsEvidence(title, excerpt, companies, knownCompanies, day);
+    const evidence = operations || excerptEvidence(title, excerpt, companies, knownCompanies, day, event?.[0]);
+    const category = operations ? categories[0] : (item.source_type === "official" || item.source_type === "industry") && categories.includes(item.category)
+      ? item.category : categories[event?.[1] ?? titleHint?.[0] ?? excerptHint?.[0] ?? 6];
     const tokens = detailWords(title, companies);
     const link = urlKey(item.link || item.url);
     const assetCodes = new Set((title.match(/\b[A-Z]{2,}[- ]?\d{2,}[A-Z]?\b/g) || []).map((code) => code.replace(/[- ]/g, "")));
@@ -262,6 +343,7 @@ export function createNewsExplorer() {
     if (a.key && a.key === b.key) return true;
     if (a.time === null || b.time === null || Math.abs(a.time - b.time) > 72 * 3600000) return false;
     if (a.evidence && b.evidence) return sameEvidence(a, b);
+    if (a.evidence?.publicationDay || b.evidence?.publicationDay) return false;
     if (a.event && b.event && a.event !== b.event) return false;
     if (a.stage && b.stage && a.stage !== b.stage) return false;
     if (conflicts(a.assetCodes, b.assetCodes) || conflicts(a.phases, b.phases) || conflicts(a.quarters, b.quarters)) return false;
@@ -304,6 +386,14 @@ export function createNewsExplorer() {
       if (article.evidence) {
         const { company, kind, subjects } = article.evidence;
         keys.push(...subjects.map((subject) => `${company}:${kind}:${subject}`));
+      }
+      const dayCompanies = new Set([...article.companies, ...(article.evidence ? [article.evidence.company] : [])]);
+      const terms = new Set([
+        ...[...article.tokens].filter((word) => word.length >= 3).slice(0, 8),
+        ...[...article.leadTokens].filter((word) => word.length >= 3).slice(0, 5),
+      ]);
+      if (article.day) for (const company of dayCompanies) {
+        keys.push(...[...terms].map((word) => `${article.day}:${company}:${word}`));
       }
       const window = 72 * 3600000;
       const sets = keys.map((key) => (candidates.get(key) || []).filter((members) =>

@@ -638,7 +638,7 @@ async function summarizeMissing(request, env) {
     const requestedLimit = Number(url.searchParams.get("limit") || "10");
     const limit = Math.min(Math.max(Number.isFinite(requestedLimit) ? requestedLimit : 10, 1), 15);
     const diagnostics = [];
-    const { disclosures, news } = await missingSummaryItems(env, limit);
+    const { disclosures, news } = await missingSummaryItems(env, limit, clean(url.searchParams.get("news_id")));
     const attempted = disclosures.length + news.length;
     if (!attempted) {
       return jsonResponse({ ok: true, attempted: 0, saved: 0, remaining: 0, diagnostics });
@@ -656,7 +656,7 @@ async function summarizeMissing(request, env) {
   }
 }
 
-async function missingSummaryItems(env, limit) {
+async function missingSummaryItems(env, limit, newsId) {
   const rows = await env.DB.prepare(`SELECT * FROM (
       SELECT 'disclosure' AS item_type, id, company, category, title, COALESCE(note, '') AS body, link, NULL AS media, NULL AS published_at, receipt_no, disclosure_date, is_revision, score, important, COALESCE(first_seen_at, disclosure_date) AS sort_at
       FROM disclosures d
@@ -667,9 +667,9 @@ async function missingSummaryItems(env, limit) {
       WHERE n.issue_id IS NOT NULL AND n.is_representative=1
         AND NOT EXISTS (SELECT 1 FROM item_ai_summaries s WHERE s.item_type = 'news' AND s.item_id = n.id)
         AND LENGTH(TRIM(COALESCE(n.summary, ''))) > 0
-    )
+    ) WHERE ? = '' OR (item_type = 'news' AND id = ?)
     ORDER BY sort_at DESC, company ASC, title ASC
-    LIMIT ?`).bind(limit).all();
+    LIMIT ?`).bind(newsId, newsId, limit).all();
 
   const disclosures = [];
   const news = [];
