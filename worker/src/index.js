@@ -3,6 +3,7 @@ import { APP_JS } from "./app.js";
 import { renderPage as renderReactPage } from "./page.js";
 import { APP_CSS } from "./styles.js";
 import { aiSentenceLines } from "./ai-text.js";
+import { OFFICIAL_NEWS_FEEDS, parseOfficialNewsFeed } from "./official-news.js";
 
 const DART_VIEWER_URL = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=";
 const DART_LIST_URL = "https://opendart.fss.or.kr/api/list.json";
@@ -167,6 +168,10 @@ async function refresh(request, env) {
 
   await env.BRIEFING_KV.put("lock:refresh", JSON.stringify({ started_at: new Date().toISOString() }), { expirationTtl: 300 });
   try {
+    if (new URL(request.url).searchParams.get("scope") === "official-news") {
+      if (!env.DB) return jsonResponse({ ok: false, error: "D1 DB가 연결되어 있지 않습니다." }, 503);
+      return await refreshWithD1(env, { officialNewsOnly: true, includeGovernmentProjects: false });
+    }
     if (env.DB) return await refreshWithD1(env);
     const previous = await latestBriefing(env);
     const diagnostics = [];
@@ -406,8 +411,8 @@ async function archiveBriefing(env, date) {
 async function refreshWithD1(env, options = {}) {
   const startedAt = new Date();
   const diagnostics = [];
-  const collectedDisclosures = await collectDisclosures(env, diagnostics);
-  const collectedNews = await collectNews(env, diagnostics);
+  const collectedDisclosures = options.officialNewsOnly ? [] : await collectDisclosures(env, diagnostics);
+  const collectedNews = options.officialNewsOnly ? await collectOfficialNews(diagnostics) : await collectNews(env, diagnostics);
   const includeGovernmentProjects = options.includeGovernmentProjects !== false;
   const collectedGovernmentProjects = includeGovernmentProjects ? await collectGovernmentProjects(env, diagnostics) : [];
   if (includeGovernmentProjects) await reuseExistingGovernmentProjectIds(env.DB, collectedGovernmentProjects);
@@ -416,7 +421,7 @@ async function refreshWithD1(env, options = {}) {
   const now = new Date();
   const nowText = kstTimestamp(now);
   const runId = `refresh:${now.toISOString()}`;
-  await cleanupOldData(env, now);
+  if (!options.officialNewsOnly) await cleanupOldData(env, now);
 
   const newDisclosures = await filterNewRows(env.DB, "disclosures", collectedDisclosures, disclosureKey);
   const newNews = await filterNewRows(env.DB, "news_articles", collectedNews, newsKey);
@@ -616,6 +621,7 @@ async function missingSummaryItems(env, limit) {
       SELECT 'news' AS item_type, id, company, category, title, COALESCE(summary, '') AS body, link, media, published_at, NULL AS receipt_no, NULL AS disclosure_date, 0 AS is_revision, 0 AS score, important, COALESCE(published_at, first_seen_at) AS sort_at
       FROM news_articles n
       WHERE NOT EXISTS (SELECT 1 FROM item_ai_summaries s WHERE s.item_type = 'news' AND s.item_id = n.id)
+        AND (n.id NOT LIKE 'official:%' OR LENGTH(COALESCE(n.summary, '')) > 0)
     )
     ORDER BY sort_at DESC, company ASC, title ASC
     LIMIT ?`).bind(limit).all();
@@ -626,7 +632,7 @@ async function missingSummaryItems(env, limit) {
     if (row.item_type === "disclosure") {
       disclosures.push({ type: "disclosure", company: row.company, category: row.category, title: row.title, receipt_no: row.receipt_no, date: row.disclosure_date, is_revision: !!row.is_revision, note: row.body, link: row.link, score: row.score || 0, important: !!row.important });
     } else {
-      news.push({ type: "news", company: row.company, category: row.category, title: row.title, summary: row.body, link: row.link, media: row.media, published_at: row.published_at, important: !!row.important });
+      news.push(newsFromDb({ ...row, summary: row.body }));
     }
   }
   return { disclosures, news };
@@ -635,7 +641,8 @@ async function missingSummaryItems(env, limit) {
 async function countMissingItemSummaries(env) {
   const row = await env.DB.prepare(`SELECT
       (SELECT COUNT(*) FROM disclosures d WHERE NOT EXISTS (SELECT 1 FROM item_ai_summaries s WHERE s.item_type = 'disclosure' AND s.item_id = d.id)) +
-      (SELECT COUNT(*) FROM news_articles n WHERE NOT EXISTS (SELECT 1 FROM item_ai_summaries s WHERE s.item_type = 'news' AND s.item_id = n.id)) AS count`).first();
+      (SELECT COUNT(*) FROM news_articles n WHERE NOT EXISTS (SELECT 1 FROM item_ai_summaries s WHERE s.item_type = 'news' AND s.item_id = n.id)
+        AND (n.id NOT LIKE 'official:%' OR LENGTH(COALESCE(n.summary, '')) > 0)) AS count`).first();
   return row ? Number(row.count || 0) : 0;
 }
 
@@ -750,7 +757,7 @@ async function newsletterNewsItems(env, since, disclosureCount) {
   const rows = await env.DB.prepare(`SELECT n.*, s.summary AS ai_summary, s.key_points, s.caution
     FROM news_articles n
     LEFT JOIN item_ai_summaries s ON s.item_type = 'news' AND s.item_id = n.id
-    WHERE n.first_seen_at > ?
+    WHERE n.first_seen_at > ? AND n.id NOT LIKE 'official:%'
     ORDER BY n.important DESC, n.published_at DESC, n.company ASC
     LIMIT ?`).bind(since, disclosureCount ? 12 : 16).all();
   const all = (rows.results || []).map((row) => ({
@@ -1050,14 +1057,14 @@ async function cleanupOldData(env, now) {
 
 async function filterNewRows(db, table, rows, keyFn) {
   const uniqueRows = dedupe(rows || [], keyFn);
-  const result = [];
-  for (const row of uniqueRows) {
-    const id = keyFn(row);
-    if (!id) continue;
-    const existing = await db.prepare(`SELECT id FROM ${table} WHERE id = ? LIMIT 1`).bind(id).first();
-    if (!existing) result.push(row);
+  const existing = new Set();
+  for (let offset = 0; offset < uniqueRows.length; offset += 80) {
+    const ids = uniqueRows.slice(offset, offset + 80).map(keyFn);
+    const markers = ids.map(() => "?").join(",");
+    const batch = await db.prepare(`SELECT id FROM ${table} WHERE id IN (${markers})`).bind(...ids).all();
+    for (const row of batch.results || []) existing.add(row.id);
   }
-  return result;
+  return uniqueRows.filter((row) => !existing.has(keyFn(row)));
 }
 
 function attachItemSummaries(items, summaries) {
@@ -1080,7 +1087,7 @@ function disclosureFromDb(row) {
 }
 
 function newsFromDb(row) {
-  return { id: row.id, type: "news", company: row.company, category: row.category, title: row.title, summary: row.summary, link: row.link, media: row.media, published_at: row.published_at, important: !!row.important };
+  return { id: row.id, type: "news", source_type: row.id.startsWith("official:") ? "official" : "press", company: row.company, category: row.category, title: row.title, summary: row.summary, link: row.link, media: row.media, published_at: row.published_at, important: !!row.important };
 }
 
 async function reuseExistingGovernmentProjectIds(db, rows) {
@@ -1684,6 +1691,38 @@ async function collectDisclosures(env, diagnostics) {
 }
 
 async function collectNews(env, diagnostics) {
+  const [companyNews, officialNews] = await Promise.all([
+    collectCompanyNews(env, diagnostics),
+    collectOfficialNews(diagnostics),
+  ]);
+  return [...companyNews, ...officialNews];
+}
+
+async function collectOfficialNews(diagnostics) {
+  const now = new Date();
+  const cutoff = addDays(now, -RETENTION_DAYS);
+  const feedRows = await Promise.all(OFFICIAL_NEWS_FEEDS.map(async (feed) => {
+    try {
+      const response = await fetch(feed.url, {
+        headers: { "Accept": "application/rss+xml, application/xml, text/xml", "User-Agent": "Mozilla/5.0 competitor-newsletter/1.0" },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!response.ok) {
+        diagnostics.push({ step: "official_news", source: feed.name, feed: feed.url, status: "http_error", code: response.status });
+        return [];
+      }
+      const rows = parseOfficialNewsFeed(await response.text(), feed, cutoff, now);
+      diagnostics.push({ step: "official_news", source: feed.name, feed: feed.url, status: "ok", count: rows.length });
+      return rows.map(({ published, ...row }) => ({ ...row, published_at: kstTimestamp(published) }));
+    } catch (error) {
+      diagnostics.push({ step: "official_news", source: feed.name, feed: feed.url, status: "request_error", reason: safeError(error) });
+      return [];
+    }
+  }));
+  return dedupe(feedRows.flat(), newsKey);
+}
+
+async function collectCompanyNews(env, diagnostics) {
   if (!env.NAVER_API_HUB_CLIENT_ID || !env.NAVER_API_HUB_CLIENT_SECRET) {
     diagnostics.push({ step: "news", status: "missing_secret" });
     return [];
@@ -2289,7 +2328,7 @@ async function analyzeItems(env, disclosures, news, diagnostics) {
       source_type: "dart_original_document",
       source_text: documentText,
     })),
-    ...news.map((item) => ({
+    ...news.filter((item) => item.source_type !== "official" || item.summary).map((item) => ({
       item_type: "news",
       item_id: newsKey(item),
       company: item.company,
@@ -2297,6 +2336,7 @@ async function analyzeItems(env, disclosures, news, diagnostics) {
       title: item.title,
       published_at: item.published_at,
       media: item.media || "",
+      source_type: item.source_type === "official" ? "agency_rss_release" : "news_excerpt",
       source_text: [item.title, item.summary].filter(Boolean).join(" / "),
     })),
   ];
@@ -2320,6 +2360,7 @@ async function analyzeItems(env, disclosures, news, diagnostics) {
       "원문에서 확인되지 않는 내용은 추정하지 말고 caution에 '원문 표/첨부의 세부 항목 확인 필요'처럼 확인 행동만 씁니다.",
       "summary는 한 문장, key_points는 핵심 내용 1~2문장, caution은 확인할 점이 있을 때만 한 문장으로 씁니다.",
       "뉴스는 가능하면 세 가지 다른 내용을 작성합니다. summary에는 어떤 일이 있었는지, key_points에는 확인된 수치·조건 한 문장, caution에는 기사에 명시된 다음 일정이나 실무상 확인할 점 한 문장을 넣습니다. 확인할 내용이 없으면 비워 두고 같은 내용을 반복하지 않습니다.",
+      "기관 공식 자료는 입법·행정예고, 의결, 최종 고시, 시행을 구분하고 발표문에 없는 시행일이나 적용 대상을 단정하지 않습니다.",
       AI_WRITING_STYLE,
       "공시 요약 문장 사이에는 마침표와 공백을 넣습니다. 목록 기호는 화면에서 붙이므로 출력에는 넣지 않습니다.",
     ],
@@ -2657,7 +2698,8 @@ async function fetchJson(url, init = {}) {
 
 function ensureUsableRefresh(disclosures, news, diagnostics) {
   if (disclosures.length || news.length) return;
-  const apiOk = diagnostics.some((item) => item.step === "dart" && ["000", "013"].includes(item.status)) || diagnostics.some((item) => item.step === "news" && item.status === "ok");
+  const apiOk = diagnostics.some((item) => item.step === "dart" && ["000", "013"].includes(item.status)) ||
+    diagnostics.some((item) => ["news", "official_news"].includes(item.step) && item.status === "ok");
   const failed = diagnostics.some((item) => ["request_error", "http_error", "exception"].includes(item.status));
   if (failed && !apiOk) {
     const error = new Error("외부 API 호출이 실패해 기존 데이터를 유지합니다.");
@@ -2688,6 +2730,7 @@ function disclosureKey(item) {
 }
 
 function newsKey(item) {
+  if (item?.source_type === "official" && item.id) return item.id;
   return item ? `${item.company || ""}:${normalize(item.title || "")}` : "";
 }
 

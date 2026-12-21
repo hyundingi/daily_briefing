@@ -71,7 +71,8 @@ export const NEWS_EXPLORER_JS = String.raw`function createNewsExplorer() {
     const event = events.find((rule) => rule[2].test(title));
     const titleHint = hints.find((rule) => rule[1].test(title));
     const excerptHint = hints.find((rule) => rule[1].test(excerpt));
-    const category = categories[event?.[1] ?? titleHint?.[0] ?? excerptHint?.[0] ?? 6];
+    const category = item.source_type === "official" && categories.includes(item.category)
+      ? item.category : categories[event?.[1] ?? titleHint?.[0] ?? excerptHint?.[0] ?? 6];
     const time = published(item);
     let content = title.toLowerCase();
     for (const name of companies) content = content.replaceAll(name.toLowerCase(), " ");
@@ -89,7 +90,7 @@ export const NEWS_EXPLORER_JS = String.raw`function createNewsExplorer() {
       item, companies, category, event: event?.[0] || "",
       key: link, time, day: time === null ? "" : dayKey(time), tokens, assetCodes, productNames, phases, quarters,
       titleKey: title.toLowerCase().replace(/[^a-z0-9가-힣]/g, ""),
-      important: !noise.test(title) && (Boolean(event) || item.important && category !== "기타"),
+      important: (item.source_type === "official" || !noise.test(title)) && (Boolean(event) || item.important && category !== "기타"),
       hasAi: Boolean(item.ai_summary || item.key_points || item.caution || item.ai_briefing),
       search: [title, excerpt, item.ai_summary, item.key_points, item.caution, item.media, item.source, ...companies].filter(Boolean).join(" ").toLowerCase(),
     };

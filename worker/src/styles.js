@@ -464,6 +464,7 @@ button { border: 0; cursor: pointer; }
 .news-summary { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; min-height: 63px; margin: 10px 0 12px; color: #5f5655; font-size: 13px; line-height: 1.6; }
 .news-card-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 11px; }
 .news-company-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.news-agency-badge { padding: 4px 8px; border: 1px solid #c9dcdb; border-radius: 999px; background: #eef7f6; color: #215a55; font-size: 12px; font-weight: 850; }
 .news-excerpt-label { color: var(--muted); font-size: 11px; font-weight: 850; }
 .news-points { display: grid; gap: 6px; margin: 10px 0; padding-left: 1.25em; color: #5f5655; font-size: 15px; line-height: 1.6; }
 .news-card .news-summary { font-size: 15px; min-height: 0; }
