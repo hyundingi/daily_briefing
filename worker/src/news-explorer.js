@@ -7,7 +7,7 @@ export const NEWS_EXPLORER_JS = String.raw`function createNewsExplorer() {
   const events = [
     ["safety", 5, /회수|판매\s*중지|공급\s*(?:중단|부족|차질)|품절|품질\s*문제|제조\s*정지|부작용|소송|행정\s*처분/],
     ["license-deal", 3, /기술\s*(?:이전|수출|도입)|라이선스\s*(?:계약|아웃|인)/],
-    ["acquisition", 4, /인수\s*합병|합병|인수\s*(?:계약|결정|추진|완료)|m\s*&\s*a|경영권\s*(?:인수|매각)/i],
+    ["acquisition", 4, /(?:인수|흡수|신설)\s*합병|(?<![가-힣])합병(?!증|원)|인수\s*(?:계약|결정|추진|완료)|m\s*&\s*a|경영권\s*(?:인수|매각)/i],
     ["filing", 2, /(?:품목\s*)?허가\s*(?:신청|접수|제출)|승인\s*신청|(?:NDA|BLA)\s*(?:제출|접수)/i],
     ["approval", 2, /품목\s*허가|허가\s*(?:획득|승인)|승인\s*(?:획득|받)|시판\s*허가/],
     ["product-launch", 0, /출시(?!\s*(?:예정|전망|기대))|츨시|발매|시판\s*개시/],
@@ -26,14 +26,30 @@ export const NEWS_EXPLORER_JS = String.raw`function createNewsExplorer() {
     [1, /임상|신약|파이프라인|연구개발|R&D/i],
     [2, /허가|약가|급여|식약처|FDA|정책/i],
     [3, /공급|계약|수출|파트너|기술이전|라이선스/],
-    [4, /투자|지분|경영권|증자|합병|주주/],
+    [4, /투자|지분|경영권|증자|주주/],
     [5, /소송|리스크|품질|안전|회수/],
   ];
   const stop = new Set(["단독", "속보", "종합", "관련", "기자", "바이오", "제약", "헬스", "소식", "회사", "이번", "오늘", "발표", "공개", "전망", "추진", "본격", "성공", "확대", "강화", "체결", "계약", "공급", "임상", "결과", "신약", "품목", "허가", "매출", "실적", "영업이익"]);
   const industryEvents = new Set(["safety", "license-deal", "acquisition", "filing", "approval", "policy", "trial-result", "trial-start", "trial-phase"]);
   const genericIssueWords = /^(?:약가|급여|건강보험|건보|식약처|복지부|제약사|의약품|치료제|바이오텍|기술이전|기술수출|인수합병|공급중단|품목허가|등재|적용|인하|개편|고시|시행|회수|중단|부족|품절|라이선스|임상3상|3상|[0-9]+(?:년|월|일|억원|건))$/;
   const broker = /(?:^|\.)(?:naver\.com|daum\.net)$/i;
-  const companyAliases = { "동아에스티": ["동아ST"], "녹십자": ["GC녹십자"], "JW중외제약": ["JW중외"] };
+  const companyAliases = { "JW중외제약": ["JW중외", "제이더블유중외제약"] };
+
+  function headlineCompanies(title, knownCompanies) {
+    const compact = title.toLowerCase().replace(/\s+/g, "");
+    return knownCompanies.filter((name) => {
+      if (name === "보령") {
+        return /(?<!충남)(?<!충청남도)보령(?!시|군|머드|해수욕장|화력|앞바다)/.test(compact);
+      }
+      if (name === "동아에스티") return /동아\s*(?:st(?![a-z0-9])|에스티)/i.test(title);
+      return [name, ...(companyAliases[name] || [])].some((alias) => compact.includes(alias.toLowerCase()));
+    });
+  }
+
+  function launchMarkets(title) {
+    const matches = title.matchAll(/(?:^|[^가-힣])((?:국내|한국|미국|캐나다|일본|중국|인도|태국|베트남|인도네시아|싱가포르|대만|호주|독일|프랑스|영국|이탈리아|스페인|브라질|멕시코|쿠웨이트|사우디(?:아라비아)?|이집트|요르단|레바논))(?=$|[^가-힣]|(?:에서|에|서|과|와|도|로|의)(?=$|[^가-힣]))/g);
+    return new Set([...matches].map((match) => match[1] === "국내" ? "한국" : match[1] === "사우디" ? "사우디아라비아" : match[1]));
+  }
 
   function dayKey(time = Date.now()) {
     return new Date(time + 9 * 3600000).toISOString().slice(0, 10);
@@ -78,12 +94,7 @@ export const NEWS_EXPLORER_JS = String.raw`function createNewsExplorer() {
   function describe(item, knownCompanies) {
     const title = String(item.title || "");
     const excerpt = String(item.summary || item.description || "");
-    const combined = title + " " + excerpt;
-    const named = item.company || item.company_name;
-    const compact = combined.toLowerCase().replace(/\s+/g, "");
-    const mentioned = knownCompanies.filter((name) => [name, ...(companyAliases[name] || [])]
-      .some((alias) => compact.includes(alias.toLowerCase().replace(/\s+/g, ""))));
-    const companies = [...new Set([named, ...mentioned].filter(Boolean))];
+    const companies = headlineCompanies(title, knownCompanies);
     const event = events.find((rule) => rule[2].test(title));
     const titleHint = hints.find((rule) => rule[1].test(title));
     const excerptHint = hints.find((rule) => rule[1].test(excerpt));
@@ -105,6 +116,7 @@ export const NEWS_EXPLORER_JS = String.raw`function createNewsExplorer() {
     return {
       item, companies, category, event: event?.[0] || "", stage: issueStage(title, event?.[0]),
       key: link, time, day: time === null ? "" : dayKey(time), tokens, assetCodes, productNames, phases, quarters,
+      markets: event?.[0] === "product-launch" ? launchMarkets(title) : new Set(),
       titleKey: title.toLowerCase().replace(/[^a-z0-9가-힣]/g, ""),
       important: (item.source_type === "official" || item.source_type === "industry" || !noise.test(title)) && (Boolean(event) || item.important && category !== "기타"),
       hasAi: Boolean(item.ai_summary || item.key_points || item.caution || item.ai_briefing),
@@ -121,6 +133,7 @@ export const NEWS_EXPLORER_JS = String.raw`function createNewsExplorer() {
     if (a.event && b.event && a.event !== b.event) return false;
     if (a.stage && b.stage && a.stage !== b.stage) return false;
     if (conflicts(a.assetCodes, b.assetCodes) || conflicts(a.phases, b.phases) || conflicts(a.quarters, b.quarters)) return false;
+    if (conflicts(a.markets, b.markets)) return false;
     const sharedCompany = a.companies.some((company) => b.companies.includes(company));
     if (a.titleKey === b.titleKey && a.titleKey.length >= 12) return sharedCompany || a.event !== "earnings" && b.event !== "earnings";
     const sharedAsset = overlaps(a.assetCodes, b.assetCodes).length > 0;
@@ -189,7 +202,7 @@ export const NEWS_EXPLORER_JS = String.raw`function createNewsExplorer() {
         seen.add(key);
         return true;
       });
-      return [{ article: head, related, companies: [...new Set(members.flatMap((member) => member.companies))], time: matching[0].time }];
+      return [{ article: head, related, companies: head.companies, time: matching[0].time }];
     }).sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
   }
 
