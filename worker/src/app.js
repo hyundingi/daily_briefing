@@ -1163,7 +1163,7 @@ export const APP_JS = String.raw`
   }
 
   function NewsPage(props) {
-    var filtersState = React.useState({ view: "focus", company: "", category: "", query: "", period: "week", date: "", order: "latest" });
+    var filtersState = React.useState({ view: "focus", company: "", category: "", query: "", period: "week", date: "", calendarDay: "", order: "latest" });
     var filters = filtersState[0];
     var setFilters = filtersState[1];
     var pageSize = 24;
@@ -1174,8 +1174,10 @@ export const APP_JS = String.raw`
     var companies = unique(COMPANIES.slice(1).concat(index.articles.flatMap(function (article) { return article.companies; })));
     var today = newsExplorer.dayKey();
     var activeDate = filters.date || today;
-    var start = { date: activeDate, today: today, week: newsExplorer.dayKey(Date.now() - 6 * 86400000) }[filters.period];
-    var end = filters.period === "date" ? activeDate : filters.period === "any" ? "" : today;
+    var weekStart = newsMonday(filters.calendarDay || today);
+    var weekEnd = shiftNewsDay(weekStart, 6);
+    var start = { date: activeDate, today: today, week: shiftNewsDay(today, -6), calendarWeek: weekStart }[filters.period];
+    var end = { date: activeDate, any: "", calendarWeek: weekEnd < today ? weekEnd : today }[filters.period] ?? today;
     var rows = newsExplorer.browse(index, {
       company: filters.company, category: filters.category, query: filters.query.trim().toLowerCase(), start: start, end: end
     }, filters.view, sourcePriority);
@@ -1186,6 +1188,12 @@ export const APP_JS = String.raw`
     function change(values) {
       setFilters(function (previous) { return Object.assign({}, previous, values); });
       setLimit(pageSize);
+    }
+    function chooseDate(date) {
+      change({ period: date ? "date" : "week", date: date, calendarDay: date });
+    }
+    function moveWeek(offset) {
+      change({ period: "calendarWeek", date: "", calendarDay: shiftNewsDay(weekStart, offset) });
     }
     function selectField(label, field, options) {
       return h("label", { className: "news-filter-field" }, label,
@@ -1205,20 +1213,38 @@ export const APP_JS = String.raw`
       ),
       h("div", { className: "news-filter-bar" },
         selectField("회사", "company", [["", "전체 회사"]].concat(companies.map(function (name) { return [name, name]; }))),
-        selectField("이슈 유형", "category", [["", "전체 유형"]].concat(newsExplorer.categories.map(function (name) { return [name, name]; }))),
         h("label", { className: "news-filter-field" }, "기사 검색", h("input", { type: "search", className: "field", value: filters.query, onChange: function (event) { change({ query: event.target.value }); }, placeholder: "제목, 내용, AI 요약" })),
         selectField("정렬", "order", [["latest", "최신순"], ["company", "회사순"]])
       ),
       h("div", { className: "news-date-bar" },
         h("div", { className: "news-date-buttons", role: "group", "aria-label": "발행 기간" },
           [["today", "오늘"], ["week", "최근 7일"], ["any", "전체 기간"]].map(function (period) {
-            return h("button", { type: "button", key: period[0], className: "ghost-button", "aria-pressed": filters.period === period[0], onClick: function () { change({ period: period[0], date: "" }); } }, period[1]);
+            return h("button", { type: "button", key: period[0], className: "ghost-button", "aria-pressed": filters.period === period[0], onClick: function () { change({ period: period[0], date: "", calendarDay: "" }); } }, period[1]);
           })),
         h("label", { className: "news-calendar-field" }, "발행일 달력",
-          h("input", { type: "date", className: "field", max: today, value: filters.date, onChange: function (event) {
-            var date = event.target.value;
-            change({ period: date ? "date" : "week", date: date });
-          } }))
+          h("input", { type: "date", className: "field", max: today, value: filters.date, onChange: function (event) { chooseDate(event.target.value); } }))
+      ),
+      h("div", { className: "news-week", role: "group", "aria-label": "주간 발행일 달력" },
+        h("div", { className: "news-week-heading" },
+          h("button", { type: "button", className: "ghost-button", "aria-label": "이전 주", onClick: function () { moveWeek(-7); } }, "‹"),
+          h("span", { "aria-live": "polite" }, weekStart + " ~ " + weekEnd),
+          h("button", { type: "button", className: "ghost-button", "aria-label": "다음 주", disabled: weekStart >= newsMonday(today), onClick: function () { moveWeek(7); } }, "›")
+        ),
+        h("div", { className: "news-week-days" }, ["월", "화", "수", "목", "금", "토", "일"].map(function (weekday, index) {
+          var date = shiftNewsDay(weekStart, index);
+          return h("button", {
+            type: "button", key: date, disabled: date > today, "aria-label": date + " " + weekday + "요일",
+            "aria-current": date === today ? "date" : undefined,
+            "aria-pressed": filters.period === "date" && date === filters.date || filters.period === "today" && date === today,
+            onClick: function () { chooseDate(date); }
+          }, h("span", null, weekday), h("strong", null, Number(date.slice(8))));
+        }))
+      ),
+      h("div", { className: "news-category-bar", role: "group", "aria-label": "이슈 유형" },
+        [""].concat(newsExplorer.categories).map(function (name) {
+          return h("button", { className: "ghost-button", type: "button", key: name, "aria-pressed": filters.category === name,
+            onClick: function () { change({ category: name }); } }, name || "전체 유형");
+        })
       ),
       rows.length
         ? h("div", { className: "news-grid" }, rows.slice(0, limit).map(function (row) {
@@ -1228,6 +1254,15 @@ export const APP_JS = String.raw`
           filters.view === "focus" ? h("button", { className: "ghost-button", type: "button", onClick: function () { change({ view: "all" }); } }, "전체 기사 보기") : null),
       rows.length > limit ? h("div", { className: "news-more" }, h("button", { className: "ghost-button", type: "button", onClick: function () { setLimit(limit + pageSize); } }, "더 보기 (" + Math.min(limit, rows.length) + "/" + rows.length + ")")) : null
     ));
+  }
+
+  function shiftNewsDay(day, offset) {
+    return new Date(Date.parse(day + "T00:00:00Z") + offset * 86400000).toISOString().slice(0, 10);
+  }
+
+  function newsMonday(day) {
+    var weekday = new Date(day + "T00:00:00Z").getUTCDay();
+    return shiftNewsDay(day, -((weekday + 6) % 7));
   }
 
   function DisclosureCard(props) {

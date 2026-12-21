@@ -8,7 +8,7 @@ export function renderPage(analyticsToken = "") {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>경영기획팀 Insight Board</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=news-explorer" />
+  <link rel="stylesheet" href="/assets/styles.css?v=news-week-calendar" />
 </head>
 <body>
   <div id="root">
@@ -22,7 +22,7 @@ export function renderPage(analyticsToken = "") {
   </div>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script src="/assets/app.js?v=news-explorer-3"></script>
+  <script src="/assets/app.js?v=news-week-calendar"></script>
   ${beacon}
 </body>
 </html>`;
