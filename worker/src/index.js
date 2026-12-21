@@ -4,7 +4,7 @@ import { renderPage as renderReactPage } from "./page.js";
 import { APP_CSS } from "./styles.js";
 import { aiSentenceLines } from "./ai-text.js";
 import { OFFICIAL_NEWS_FEEDS, parseOfficialNewsFeed } from "./official-news.js";
-import { INDUSTRY_NEWS_SEARCHES, industryNewsLinkKey, matchesIndustryNews } from "./industry-news.js";
+import { INDUSTRY_NEWS_SEARCHES, industryNewsLinkKey, isIndustryNewsArticle, matchesIndustryNews } from "./industry-news.js";
 
 const DART_VIEWER_URL = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=";
 const DART_LIST_URL = "https://opendart.fss.or.kr/api/list.json";
@@ -858,7 +858,9 @@ async function latestBriefingFromD1(env, updatedAt = "", diagnostics = []) {
   const calendar = await calendarEvents(env, diagnostics);
   const itemSummaries = await itemSummariesFromD1(env);
   const disclosures = attachItemSummaries((disclosureRows.results || []).map(disclosureFromDb), itemSummaries);
-  const news = attachItemSummaries((newsRows.results || []).map(newsFromDb), itemSummaries);
+  const news = attachItemSummaries((newsRows.results || [])
+    .filter((row) => !row.id.startsWith("industry:") || isIndustryNewsArticle(row))
+    .map(newsFromDb), itemSummaries);
   return {
     ok: true,
     date: kstDateKey(new Date()),

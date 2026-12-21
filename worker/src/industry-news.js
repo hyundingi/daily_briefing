@@ -12,11 +12,16 @@ export const INDUSTRY_NEWS_SEARCHES = [
   { query: "의약품 회수", category: "품질·공급·리스크", signal: /회수\s*(?:조치|명령|결정|진행|처분|공표)|(?:자진|자율|제품|의약품|약품|식약처)\s*회수|판매\s*중지/, context: pharmaContext },
 ];
 
-const unrelatedHeadline = /보조금\s*부정수급|(?:투자금|채권|자금|원금|대출금)\s*회수|식품\s*회수|임직원\s*(?:연봉|급여)|오늘의\s*(?:운세|날씨)/;
+const unrelatedHeadline = /보조금\s*부정수급|(?:투자금|채권|자금|원금|대출금)\s*회수|식품\s*회수|임직원\s*(?:연봉|급여)|오늘의\s*(?:운세|날씨)|수상자|시상식|(?:올해의|자랑스러운).{0,20}(?:선정|시상)|(?:회계법인|세무법인).{0,30}(?:상륙|공략|서비스\s*출범)/;
 
 export function matchesIndustryNews(search, title, summary) {
   return !unrelatedHeadline.test(title) && search.signal.test(title) &&
     (!search.context || search.context.test(`${title} ${summary}`));
+}
+
+export function isIndustryNewsArticle(row) {
+  return INDUSTRY_NEWS_SEARCHES.some((search) => search.category === row.category &&
+    matchesIndustryNews(search, row.title, row.summary));
 }
 
 export function industryNewsLinkKey(link) {
