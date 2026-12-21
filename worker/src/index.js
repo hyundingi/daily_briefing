@@ -4,6 +4,7 @@ import { renderPage as renderReactPage } from "./page.js";
 import { APP_CSS } from "./styles.js";
 import { aiSentenceLines } from "./ai-text.js";
 import { OFFICIAL_NEWS_FEEDS, parseOfficialNewsFeed } from "./official-news.js";
+import { INDUSTRY_NEWS_SEARCHES, industryNewsLinkKey, matchesIndustryNews } from "./industry-news.js";
 
 const DART_VIEWER_URL = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=";
 const DART_LIST_URL = "https://opendart.fss.or.kr/api/list.json";
@@ -168,9 +169,10 @@ async function refresh(request, env) {
 
   await env.BRIEFING_KV.put("lock:refresh", JSON.stringify({ started_at: new Date().toISOString() }), { expirationTtl: 300 });
   try {
-    if (new URL(request.url).searchParams.get("scope") === "official-news") {
+    const newsScope = new URL(request.url).searchParams.get("scope");
+    if (newsScope === "official-news" || newsScope === "industry-news") {
       if (!env.DB) return jsonResponse({ ok: false, error: "D1 DB가 연결되어 있지 않습니다." }, 503);
-      return await refreshWithD1(env, { officialNewsOnly: true, includeGovernmentProjects: false });
+      return await refreshWithD1(env, { newsScope, includeGovernmentProjects: false });
     }
     if (env.DB) return await refreshWithD1(env);
     const previous = await latestBriefing(env);
@@ -411,8 +413,10 @@ async function archiveBriefing(env, date) {
 async function refreshWithD1(env, options = {}) {
   const startedAt = new Date();
   const diagnostics = [];
-  const collectedDisclosures = options.officialNewsOnly ? [] : await collectDisclosures(env, diagnostics);
-  const collectedNews = options.officialNewsOnly ? await collectOfficialNews(diagnostics) : await collectNews(env, diagnostics);
+  const collectedDisclosures = options.newsScope ? [] : await collectDisclosures(env, diagnostics);
+  const collectedNews = options.newsScope === "official-news" ? await collectOfficialNews(diagnostics)
+    : options.newsScope === "industry-news" ? await collectIndustryNews(env, diagnostics)
+    : await collectNews(env, diagnostics);
   const includeGovernmentProjects = options.includeGovernmentProjects !== false;
   const collectedGovernmentProjects = includeGovernmentProjects ? await collectGovernmentProjects(env, diagnostics) : [];
   if (includeGovernmentProjects) await reuseExistingGovernmentProjectIds(env.DB, collectedGovernmentProjects);
@@ -421,13 +425,15 @@ async function refreshWithD1(env, options = {}) {
   const now = new Date();
   const nowText = kstTimestamp(now);
   const runId = `refresh:${now.toISOString()}`;
-  if (!options.officialNewsOnly) await cleanupOldData(env, now);
+  if (!options.newsScope) await cleanupOldData(env, now);
 
   const newDisclosures = await filterNewRows(env.DB, "disclosures", collectedDisclosures, disclosureKey);
   const newNews = await filterNewRows(env.DB, "news_articles", collectedNews, newsKey);
   const newGovernmentProjects = await filterNewRows(env.DB, "government_projects", collectedGovernmentProjects, governmentProjectKey);
   const added = { disclosures: newDisclosures.length, news: newNews.length, government_projects: newGovernmentProjects.length };
-  const itemSummaries = added.disclosures || added.news ? await analyzeItems(env, newDisclosures, newNews, diagnostics) : [];
+  const newIndustryNews = newNews.filter((item) => item.source_type === "industry");
+  const summaryNews = [...newNews.filter((item) => item.source_type !== "industry"), ...newIndustryNews.slice(0, 12)];
+  const itemSummaries = added.disclosures || added.news ? await analyzeItems(env, newDisclosures, summaryNews, diagnostics) : [];
 
   const statements = [];
   for (const item of collectedDisclosures) {
@@ -757,7 +763,7 @@ async function newsletterNewsItems(env, since, disclosureCount) {
   const rows = await env.DB.prepare(`SELECT n.*, s.summary AS ai_summary, s.key_points, s.caution
     FROM news_articles n
     LEFT JOIN item_ai_summaries s ON s.item_type = 'news' AND s.item_id = n.id
-    WHERE n.first_seen_at > ? AND n.id NOT LIKE 'official:%'
+    WHERE n.first_seen_at > ? AND n.id NOT LIKE 'official:%' AND n.id NOT LIKE 'industry:%'
     ORDER BY n.important DESC, n.published_at DESC, n.company ASC
     LIMIT ?`).bind(since, disclosureCount ? 12 : 16).all();
   const all = (rows.results || []).map((row) => ({
@@ -1087,7 +1093,8 @@ function disclosureFromDb(row) {
 }
 
 function newsFromDb(row) {
-  return { id: row.id, type: "news", source_type: row.id.startsWith("official:") ? "official" : "press", company: row.company, category: row.category, title: row.title, summary: row.summary, link: row.link, media: row.media, published_at: row.published_at, important: !!row.important };
+  const sourceType = row.id.startsWith("official:") ? "official" : row.id.startsWith("industry:") ? "industry" : "press";
+  return { id: row.id, type: "news", source_type: sourceType, company: row.company, category: row.category, title: row.title, summary: row.summary, link: row.link, media: row.media, published_at: row.published_at, important: !!row.important };
 }
 
 async function reuseExistingGovernmentProjectIds(db, rows) {
@@ -1695,7 +1702,9 @@ async function collectNews(env, diagnostics) {
     collectCompanyNews(env, diagnostics),
     collectOfficialNews(diagnostics),
   ]);
-  return [...companyNews, ...officialNews];
+  const competitorLinks = new Set(companyNews.map((item) => industryNewsLinkKey(item.link)).filter(Boolean));
+  const industryNews = await collectIndustryNews(env, diagnostics);
+  return [...companyNews, ...officialNews, ...industryNews.filter((item) => !competitorLinks.has(industryNewsLinkKey(item.link)))];
 }
 
 async function collectOfficialNews(diagnostics) {
@@ -1731,28 +1740,9 @@ async function collectCompanyNews(env, diagnostics) {
   const rows = [];
 
   for (const company of TARGET_COMPANIES) {
-    const url = new URL(NAVER_NEWS_URL);
-    url.searchParams.set("query", `"${company.name}" 제약`);
-    url.searchParams.set("display", "10");
-    url.searchParams.set("start", "1");
-    url.searchParams.set("sort", "date");
-    url.searchParams.set("format", "json");
+    const items = await searchNaverNews(env, `"${company.name}" 제약`, diagnostics, { step: "news", company: company.name });
 
-    let payload;
-    try {
-      payload = await fetchJson(url.toString(), {
-        headers: {
-          "X-NCP-APIGW-API-KEY-ID": env.NAVER_API_HUB_CLIENT_ID,
-          "X-NCP-APIGW-API-KEY": env.NAVER_API_HUB_CLIENT_SECRET,
-        },
-      });
-    } catch (_) {
-      diagnostics.push({ step: "news", company: company.name, status: "request_error", reason: safeError(_) });
-      continue;
-    }
-    diagnostics.push({ step: "news", company: company.name, status: "ok", count: Array.isArray(payload.items) ? payload.items.length : 0 });
-
-    for (const item of payload.items || []) {
+    for (const item of items) {
       const title = cleanHtml(item.title);
       const summary = cleanHtml(item.description);
       if (!isCompanyArticle(company, title)) continue;
@@ -1774,6 +1764,56 @@ async function collectCompanyNews(env, diagnostics) {
   }
 
   return dedupe(rows, (item) => `${item.company}:${normalize(item.title)}`).sort((a, b) => String(b.published_at).localeCompare(String(a.published_at)) || companyIndex(a.company) - companyIndex(b.company));
+}
+
+async function searchNaverNews(env, query, diagnostics, diagnostic) {
+  const url = new URL(NAVER_NEWS_URL);
+  url.search = new URLSearchParams({ query, display: "10", start: "1", sort: "date", format: "json" }).toString();
+  try {
+    const payload = await fetchJson(url.toString(), {
+      headers: {
+        "X-NCP-APIGW-API-KEY-ID": env.NAVER_API_HUB_CLIENT_ID,
+        "X-NCP-APIGW-API-KEY": env.NAVER_API_HUB_CLIENT_SECRET,
+      },
+      signal: AbortSignal.timeout(10000),
+    });
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    diagnostics.push({ ...diagnostic, status: "ok", count: items.length });
+    return items;
+  } catch (error) {
+    diagnostics.push({ ...diagnostic, status: "request_error", reason: safeError(error) });
+    return [];
+  }
+}
+
+async function collectIndustryNews(env, diagnostics) {
+  if (!env.NAVER_API_HUB_CLIENT_ID || !env.NAVER_API_HUB_CLIENT_SECRET) {
+    diagnostics.push({ step: "industry_news", status: "missing_secret" });
+    return [];
+  }
+  const now = Date.now();
+  const since = now - 2 * 24 * 60 * 60 * 1000;
+  const rows = [];
+  for (let offset = 0; offset < INDUSTRY_NEWS_SEARCHES.length; offset += 4) {
+    const searches = INDUSTRY_NEWS_SEARCHES.slice(offset, offset + 4);
+    const results = await Promise.all(searches.map(async (search) => {
+      const items = await searchNaverNews(env, search.query, diagnostics, { step: "industry_news", query: search.query, category: search.category });
+      return items.flatMap((item) => {
+        const title = cleanHtml(item.title);
+        const summary = cleanHtml(item.description);
+        if (!matchesIndustryNews(search, title, summary)) return [];
+        const published = parseDate(item.pubDate);
+        if (!published || published.getTime() < since || published.getTime() > now) return [];
+        const link = clean(item.originallink || item.link);
+        const key = industryNewsLinkKey(link);
+        if (!key) return [];
+        return [{ id: `industry:${key}`, type: "news", source_type: "industry", company: "", category: search.category,
+          title, summary, link, media: mediaFromUrl(link), published_at: kstTimestamp(published), important: true }];
+      });
+    }));
+    rows.push(...results.flat());
+  }
+  return dedupe(rows, newsKey).sort((a, b) => b.published_at.localeCompare(a.published_at));
 }
 
 async function collectGovernmentProjects(env, diagnostics) {
@@ -2699,7 +2739,7 @@ async function fetchJson(url, init = {}) {
 function ensureUsableRefresh(disclosures, news, diagnostics) {
   if (disclosures.length || news.length) return;
   const apiOk = diagnostics.some((item) => item.step === "dart" && ["000", "013"].includes(item.status)) ||
-    diagnostics.some((item) => ["news", "official_news"].includes(item.step) && item.status === "ok");
+    diagnostics.some((item) => ["news", "official_news", "industry_news"].includes(item.step) && item.status === "ok");
   const failed = diagnostics.some((item) => ["request_error", "http_error", "exception"].includes(item.status));
   if (failed && !apiOk) {
     const error = new Error("외부 API 호출이 실패해 기존 데이터를 유지합니다.");
@@ -2730,7 +2770,7 @@ function disclosureKey(item) {
 }
 
 function newsKey(item) {
-  if (item?.source_type === "official" && item.id) return item.id;
+  if ((item?.source_type === "official" || item?.source_type === "industry") && item.id) return item.id;
   return item ? `${item.company || ""}:${normalize(item.title || "")}` : "";
 }
 

@@ -5,15 +5,16 @@ export const NEWS_EXPLORER_JS = String.raw`function createNewsExplorer() {
     "계약·기술이전·해외진출", "투자·M&A", "품질·공급·리스크", "기타",
   ];
   const events = [
-    ["safety", 5, /회수|판매\s*중지|공급\s*중단|품절|품질\s*문제|제조\s*정지|부작용|소송|행정\s*처분/],
+    ["safety", 5, /회수|판매\s*중지|공급\s*(?:중단|부족|차질)|품절|품질\s*문제|제조\s*정지|부작용|소송|행정\s*처분/],
     ["license-deal", 3, /기술\s*(?:이전|수출|도입)|라이선스\s*(?:계약|아웃|인)/],
     ["acquisition", 4, /인수\s*합병|합병|인수\s*(?:계약|결정|추진|완료)|m\s*&\s*a|경영권\s*(?:인수|매각)/i],
     ["filing", 2, /(?:품목\s*)?허가\s*(?:신청|접수|제출)|승인\s*신청|(?:NDA|BLA)\s*(?:제출|접수)/i],
     ["approval", 2, /품목\s*허가|허가\s*(?:획득|승인)|승인\s*(?:획득|받)|시판\s*허가/],
     ["product-launch", 0, /출시(?!\s*(?:예정|전망|기대))|츨시|발매|시판\s*개시/],
-    ["policy", 2, /약가|급여|입법\s*예고|규제\s*(?:개정|완화|강화)|제도\s*(?:개편|변경)/],
+    ["policy", 2, /약가|급여|(?:건강보험|건보)\s*적용|입법\s*예고|행정\s*예고|규제\s*(?:개정|완화|강화)|제도\s*(?:개편|변경)/],
     ["trial-result", 1, /(?:임상|[1-4][ab]?\s*상).{0,20}(?:결과|데이터|유효성|평가지표|실패)|톱\s*라인|탑\s*라인/i],
     ["trial-start", 1, /(?:임상|[1-4][ab]?\s*상).{0,20}(?:개시|진입|착수|첫\s*투약|환자\s*등록)|임상시험\s*계획\s*승인/i],
+    ["trial-phase", 1, /임상\s*(?:시험\s*)?3\s*(?:[ab]\s*)?상|3\s*(?:[ab]\s*)?상\s*임상/i],
     ["earnings", 0, /잠정\s*실적|영업이익|당기순이익|매출(?:액)?\s*[\d,]+\s*(?:조|억)|실적\s*(?:발표|공개)|흑자\s*전환|적자\s*전환/],
     ["funding", 4, /유상\s*증자|전환\s*사채|지분\s*(?:취득|투자|매각)|투자\s*(?:유치|결정)|공장\s*(?:건설|증설)|설비\s*투자/],
     ["commercial-deal", 3, /공급\s*계약|판매\s*계약|유통\s*계약|계약\s*체결|공동\s*개발\s*계약|해외\s*(?:진출|출시)/],
@@ -29,6 +30,8 @@ export const NEWS_EXPLORER_JS = String.raw`function createNewsExplorer() {
     [5, /소송|리스크|품질|안전|회수/],
   ];
   const stop = new Set(["단독", "속보", "종합", "관련", "기자", "바이오", "제약", "헬스", "소식", "회사", "이번", "오늘", "발표", "공개", "전망", "추진", "본격", "성공", "확대", "강화", "체결", "계약", "공급", "임상", "결과", "신약", "품목", "허가", "매출", "실적", "영업이익"]);
+  const industryEvents = new Set(["safety", "license-deal", "acquisition", "filing", "approval", "policy", "trial-result", "trial-start", "trial-phase"]);
+  const genericIssueWords = /^(?:약가|급여|건강보험|건보|식약처|복지부|제약사|의약품|치료제|바이오텍|기술이전|기술수출|인수합병|공급중단|품목허가|등재|적용|인하|개편|고시|시행|회수|중단|부족|품절|라이선스|임상3상|3상|[0-9]+(?:년|월|일|억원|건))$/;
   const broker = /(?:^|\.)(?:naver\.com|daum\.net)$/i;
   const companyAliases = { "동아에스티": ["동아ST"], "녹십자": ["GC녹십자"], "JW중외제약": ["JW중외"] };
 
@@ -59,6 +62,19 @@ export const NEWS_EXPLORER_JS = String.raw`function createNewsExplorer() {
     return name.length >= 4 ? name.replace(/(?:정|캡슐|주사제)$/, "") : name;
   }
 
+  function issueStage(title, event) {
+    if (event === "policy") {
+      if (/입법\s*예고|행정\s*예고|개정\s*안|초안/.test(title)) return "draft";
+      if (/시행|시행일/.test(title)) return "effective";
+      if (/의결|확정|최종\s*고시/.test(title)) return "decision";
+    }
+    if (event === "safety") {
+      if (/회수|판매\s*중지/.test(title)) return "recall";
+      if (/공급\s*(?:중단|부족|차질)|품절/.test(title)) return "shortage";
+    }
+    return "";
+  }
+
   function describe(item, knownCompanies) {
     const title = String(item.title || "");
     const excerpt = String(item.summary || item.description || "");
@@ -71,7 +87,7 @@ export const NEWS_EXPLORER_JS = String.raw`function createNewsExplorer() {
     const event = events.find((rule) => rule[2].test(title));
     const titleHint = hints.find((rule) => rule[1].test(title));
     const excerptHint = hints.find((rule) => rule[1].test(excerpt));
-    const category = item.source_type === "official" && categories.includes(item.category)
+    const category = (item.source_type === "official" || item.source_type === "industry") && categories.includes(item.category)
       ? item.category : categories[event?.[1] ?? titleHint?.[0] ?? excerptHint?.[0] ?? 6];
     const time = published(item);
     let content = title.toLowerCase();
@@ -87,10 +103,10 @@ export const NEWS_EXPLORER_JS = String.raw`function createNewsExplorer() {
     const phases = new Set([...(title.matchAll(/(?:임상\s*)?([1-4][ab]?)\s*상(?!품|장|승)/gi))].map((match) => match[1].toLowerCase()));
     const quarters = new Set([...(title.matchAll(/([1-4])\s*분기/g))].map((match) => match[1]));
     return {
-      item, companies, category, event: event?.[0] || "",
+      item, companies, category, event: event?.[0] || "", stage: issueStage(title, event?.[0]),
       key: link, time, day: time === null ? "" : dayKey(time), tokens, assetCodes, productNames, phases, quarters,
       titleKey: title.toLowerCase().replace(/[^a-z0-9가-힣]/g, ""),
-      important: (item.source_type === "official" || !noise.test(title)) && (Boolean(event) || item.important && category !== "기타"),
+      important: (item.source_type === "official" || item.source_type === "industry" || !noise.test(title)) && (Boolean(event) || item.important && category !== "기타"),
       hasAi: Boolean(item.ai_summary || item.key_points || item.caution || item.ai_briefing),
       search: [title, excerpt, item.ai_summary, item.key_points, item.caution, item.media, item.source, ...companies].filter(Boolean).join(" ").toLowerCase(),
     };
@@ -103,6 +119,7 @@ export const NEWS_EXPLORER_JS = String.raw`function createNewsExplorer() {
     if (a.key && a.key === b.key) return true;
     if (a.time === null || b.time === null || Math.abs(a.time - b.time) > 72 * 3600000) return false;
     if (a.event && b.event && a.event !== b.event) return false;
+    if (a.stage && b.stage && a.stage !== b.stage) return false;
     if (conflicts(a.assetCodes, b.assetCodes) || conflicts(a.phases, b.phases) || conflicts(a.quarters, b.quarters)) return false;
     const sharedCompany = a.companies.some((company) => b.companies.includes(company));
     if (a.titleKey === b.titleKey && a.titleKey.length >= 12) return sharedCompany || a.event !== "earnings" && b.event !== "earnings";
@@ -113,6 +130,12 @@ export const NEWS_EXPLORER_JS = String.raw`function createNewsExplorer() {
     const shared = overlaps(a.tokens, b.tokens);
     const similarity = shared.length / Math.max(a.tokens.size, b.tokens.size, 1);
     if (!sharedCompany) {
+      const industry = a.item.source_type === "industry" || b.item.source_type === "industry";
+      if (industry && a.category === b.category && a.event === b.event && industryEvents.has(a.event)) {
+        if (conflicts(a.productNames, b.productNames) && !sharedProduct && !sharedAsset) return false;
+        const distinctive = shared.filter((word) => !genericIssueWords.test(word));
+        if (sharedAsset || sharedProduct && distinctive.length >= 1 || distinctive.length >= 3 && similarity >= 0.5) return true;
+      }
       return a.event && a.event === b.event && ["license-deal", "commercial-deal", "acquisition"].includes(a.event) &&
         (sharedAsset && shared.length >= 1 || shared.length >= 4 && similarity >= 0.65);
     }
@@ -126,7 +149,10 @@ export const NEWS_EXPLORER_JS = String.raw`function createNewsExplorer() {
   }
 
   function build(items, knownCompanies) {
-    const articles = items.map((item) => describe(item, knownCompanies)).sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
+    const described = items.map((item) => describe(item, knownCompanies));
+    const existingLinks = new Set(described.filter((article) => article.item.source_type !== "industry" && article.key).map((article) => article.key));
+    const articles = described.filter((article) => article.item.source_type !== "industry" || !existingLinks.has(article.key))
+      .sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
     const groups = [];
     for (const article of articles) {
       const group = groups.find((members) => members.every((member) => sameEvent(member, article)));

@@ -164,7 +164,7 @@ export const APP_JS = String.raw`
 
     var disclosures = sortItems((data && data.disclosures) || []);
     var news = sortItems((data && data.news) || []);
-    var dashboardNews = news.filter(function (item) { return item.source_type !== "official"; });
+    var dashboardNews = news.filter(function (item) { return item.source_type !== "official" && item.source_type !== "industry"; });
     var grants = ((data && data.government_projects) || []).slice().sort(compareGrants);
     var financials = (data && data.financial_metrics) || [];
     var managementReports = (data && data.management_reports) || {};
