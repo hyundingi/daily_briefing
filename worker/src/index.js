@@ -5,7 +5,7 @@ import { APP_CSS } from "./styles.js";
 import { aiSentenceLines } from "./ai-text.js";
 import { OFFICIAL_NEWS_FEEDS, parseOfficialNewsFeed } from "./official-news.js";
 import { INDUSTRY_NEWS_SEARCHES, industryNewsLinkKey, isIndustryNewsArticle, matchesIndustryNews } from "./industry-news.js";
-import { existingNewsForIssues, incomingNews, newsIssueStatements, planNewsIssues } from "./news-storage.js";
+import { existingNewsForIssues, incomingNews, newsIssueStatements, newsOnDateForCompany, planNewsIssues } from "./news-storage.js";
 
 const DART_VIEWER_URL = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=";
 const DART_LIST_URL = "https://opendart.fss.or.kr/api/list.json";
@@ -118,6 +118,7 @@ export default {
         return jsonResponse(await archiveBriefing(env, date));
       }
       if (request.method === "POST" && url.pathname === "/api/refresh") return await refresh(request, env);
+      if (request.method === "POST" && url.pathname === "/api/news/recluster") return await refresh(request, env);
       if (request.method === "POST" && url.pathname === "/api/financials/refresh") return await refreshFinancialMetrics(request, env);
       if (request.method === "POST" && url.pathname.startsWith("/api/management/import/")) return await importManagementReport(request, env, url.pathname.split("/").pop());
       if (request.method === "POST" && url.pathname === "/api/industry-performance/import") return await importIndustryPerformance(request, env);
@@ -170,15 +171,30 @@ async function refresh(request, env) {
 
   await env.BRIEFING_KV.put("lock:refresh", JSON.stringify({ started_at: new Date().toISOString() }), { expirationTtl: 300 });
   try {
-    const newsScope = new URL(request.url).searchParams.get("scope");
-    if (newsScope === "news-prune") {
+    const url = new URL(request.url);
+    const params = url.searchParams;
+    const newsScope = params.get("scope");
+    const scopedNews = url.pathname === "/api/news/recluster";
+    if (scopedNews || newsScope === "news-prune") {
       if (!env.DB) return jsonResponse({ ok: false, error: "D1 DB가 연결되어 있지 않습니다." }, 503);
       const now = new Date();
-      const existing = await existingNewsForIssues(env.DB, [], now, kstTimestamp, true);
-      const plan = planNewsIssues(existing, [], TARGET_COMPANIES.map((company) => company.name), newsFromDb);
-      const apply = new URL(request.url).searchParams.get("apply") === "1";
+      const companies = TARGET_COMPANIES.map((company) => company.name);
+      const day = scopedNews ? params.get("date") : null;
+      const company = scopedNews ? params.get("company") : null;
+      const date = day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? new Date(`${day}T00:00:00Z`) : null;
+      if (scopedNews && (!date || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== day || !companies.includes(company))) {
+        return jsonResponse({ ok: false, error: "정리할 날짜와 회사명을 함께 지정해 주세요." }, 400);
+      }
+      const existing = date ? await newsOnDateForCompany(env.DB, day, addDays(date, 1).toISOString().slice(0, 10), company)
+        : await existingNewsForIssues(env.DB, [], now, kstTimestamp, true);
+      const plan = planNewsIssues(existing, [], companies, newsFromDb);
+      const apply = params.get("apply") === "1";
       if (apply) await env.DB.batch(newsIssueStatements(env.DB, plan, now, kstTimestamp(now)));
-      return jsonResponse({ ok: true, applied: apply, articles: existing.length, issues: plan.representativeCount, discarded: plan.discardedCount, discarded_links: plan.discardedLinks.length });
+      const removedIds = new Set(plan.deletedIds);
+      return jsonResponse({ ok: true, applied: apply, date: day, company, articles: existing.length,
+        previous_issues: new Set(existing.map((row) => row.issue_id || row.id)).size, issues: plan.representativeCount,
+        discarded: plan.discardedCount, discarded_links: plan.discardedLinks.length,
+        discarded_outside_date: day ? existing.filter((row) => removedIds.has(row.id) && !row.published_at?.startsWith(day)).length : 0 });
     }
     if (newsScope === "official-news" || newsScope === "industry-news") {
       if (!env.DB) return jsonResponse({ ok: false, error: "D1 DB가 연결되어 있지 않습니다." }, 503);

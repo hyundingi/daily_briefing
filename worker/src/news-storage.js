@@ -35,6 +35,16 @@ export async function existingNewsForIssues(db, incoming, now, timestamp, compac
     .bind(since, since).all()).results;
 }
 
+export async function newsOnDateForCompany(db, day, nextDay, company) {
+  const { results } = await db.prepare(`WITH selected AS (
+    SELECT id, issue_id FROM news_articles WHERE published_at >= ? AND published_at < ?
+      AND (company = ? OR instr(title, ?) > 0 OR instr(COALESCE(summary,''), ?) > 0)
+    ) SELECT * FROM news_articles WHERE id IN (SELECT id FROM selected)
+      OR issue_id IN (SELECT issue_id FROM selected WHERE issue_id IS NOT NULL)`)
+    .bind(day, nextDay, company, company, company).all();
+  return results;
+}
+
 export function planNewsIssues(existing, incoming, companies, fromDb) {
   const all = [...existing.map((row) => ({ ...fromDb(row), is_representative: false })), ...incoming];
   const { groups } = explorer.build(all, companies, false);
