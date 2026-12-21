@@ -462,7 +462,28 @@ button { border: 0; cursor: pointer; }
 .news-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 42px; color: var(--text); text-decoration: none; font-size: 15px; line-height: 1.42; font-weight: 950; letter-spacing: -0.025em; }
 .news-title:hover { color: var(--primary-800); text-decoration: underline; }
 .news-summary { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; min-height: 63px; margin: 10px 0 12px; color: #5f5655; font-size: 13px; line-height: 1.6; }
-.news-card-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.news-card-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 11px; }
+.news-company-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.news-excerpt-label { color: var(--muted); font-size: 11px; font-weight: 850; }
+.news-points { display: grid; gap: 5px; margin: 10px 0; padding-left: 1.25em; color: #5f5655; font-size: 13px; line-height: 1.6; }
+.news-related { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line); }
+.news-related summary { width: fit-content; color: var(--primary-900); cursor: pointer; font-size: 12px; font-weight: 900; }
+.news-related ul { display: grid; gap: 7px; margin: 9px 0 0; padding: 0; list-style: none; }
+.news-related li { display: grid; gap: 2px; }
+.news-related a { color: var(--ink); font-size: 12px; font-weight: 750; text-decoration: none; }
+.news-related a:hover { text-decoration: underline; }
+.news-view-bar, .news-date-bar, .news-date-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.news-view-bar { justify-content: space-between; margin: 4px 0 14px; }
+.news-date-bar { margin: 9px 0 15px; }
+.news-tab-list { display: inline-flex; gap: 3px; padding: 4px; border: 1px solid var(--line); border-radius: 13px; background: var(--primary-50); }
+.news-tab-list button { padding: 8px 13px; border: 0; border-radius: 9px; background: transparent; color: var(--primary-900); font-weight: 850; cursor: pointer; }
+.news-tab-list button[aria-pressed="true"], .news-date-buttons button[aria-pressed="true"] { background: var(--primary-800); color: #fff; border-color: var(--primary-800); }
+.news-filter-bar { display: grid; grid-template-columns: minmax(105px, .9fr) minmax(130px, 1.25fr) minmax(150px, 2fr) minmax(80px, .65fr); gap: 8px; }
+.news-filter-field { display: grid; gap: 4px; min-width: 0; color: var(--primary-900); font-size: 12px; font-weight: 850; }
+.news-filter-field .field { width: 100%; min-width: 0; }
+.news-calendar-field { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; font-weight: 850; }
+.news-calendar-field .field { min-width: 0; }
+.news-more { text-align: center; margin-top: 14px; }
 .related-chip { color: var(--primary-900); font-size: 12px; font-weight: 900; }
 .related-chip.muted { color: var(--muted); }
 .source-link { color: var(--primary-900); font-size: 12px; font-weight: 950; text-decoration: none; }
@@ -566,7 +587,6 @@ button { border: 0; cursor: pointer; }
 }
 
 .content-toolbar { display: grid; grid-template-columns: 180px minmax(220px, 1fr); gap: 10px; margin-bottom: 16px; }
-.content-toolbar.news-toolbar { grid-template-columns: 160px 140px minmax(220px, 1fr) auto; align-items: center; }
 .toggle-field { display: inline-flex; align-items: center; gap: 7px; height: 42px; padding: 0 12px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255,255,255,0.78); color: var(--primary-900); font-size: 12px; font-weight: 900; white-space: nowrap; }
 .toggle-field input { accent-color: var(--primary-800); }
 .disclosure-mail-dialog { width: min(490px, calc(100% - 32px)); max-height: 85vh; overflow: auto; padding: 22px; border: 1px solid var(--line); border-radius: 22px; color: var(--ink); background: #fff; box-shadow: 0 24px 72px rgba(36,32,32,.22); }
@@ -638,7 +658,8 @@ button { border: 0; cursor: pointer; }
   .topbar, .panel-head { display: block; }
   .topbar-actions { justify-content: flex-start; margin-top: 12px; }
   .updated-chip { display: inline-flex; margin-top: 12px; }
-  .nav-group, .dashboard-grid, .kpi-grid, .division-grid, .content-toolbar, .content-toolbar.news-toolbar, .cash-grid, .news-grid, .disclosure-grid, .finance-summary-grid, .industry-kpi-grid, .industry-segment-grid, .industry-overview-grid { grid-template-columns: 1fr; }
+  .nav-group, .dashboard-grid, .kpi-grid, .division-grid, .content-toolbar, .cash-grid, .news-grid, .disclosure-grid, .finance-summary-grid, .industry-kpi-grid, .industry-segment-grid, .industry-overview-grid { grid-template-columns: 1fr; }
+  .news-filter-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .finance-bars-head { display: none; }
   .finance-bar-row { grid-template-columns: 1fr; align-items: stretch; }
   .finance-bar-cell { grid-template-columns: minmax(90px, 1fr) 70px; }

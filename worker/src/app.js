@@ -1,9 +1,11 @@
 import { aiSentenceLines } from "./ai-text.js";
+import { NEWS_EXPLORER_JS } from "./news-explorer.js";
 
 export const APP_JS = String.raw`
 (function () {
   var h = React.createElement;
   var aiSentenceLines = ${aiSentenceLines.toString()};
+  var newsExplorer = (${NEWS_EXPLORER_JS})();
   var TODAY = new Date().toISOString().slice(0, 10);
   var COMPANIES = ["전체", "동아에스티", "한미약품", "종근당", "유한양행", "녹십자", "제일약품", "대웅제약", "보령", "JW중외제약", "일동제약"];
   var FINANCIAL_COMPANIES = COMPANIES.slice(1);
@@ -51,18 +53,6 @@ export const APP_JS = String.raw`
     var disclosureQueryState = React.useState("");
     var disclosureQuery = disclosureQueryState[0];
     var setDisclosureQuery = disclosureQueryState[1];
-    var newsCompanyState = React.useState("전체");
-    var newsCompany = newsCompanyState[0];
-    var setNewsCompany = newsCompanyState[1];
-    var newsQueryState = React.useState("");
-    var newsQuery = newsQueryState[0];
-    var setNewsQuery = newsQueryState[1];
-    var newsSortState = React.useState("latest");
-    var newsSort = newsSortState[0];
-    var setNewsSort = newsSortState[1];
-    var newsGroupState = React.useState(true);
-    var newsGroup = newsGroupState[0];
-    var setNewsGroup = newsGroupState[1];
     var archiveState = React.useState([]);
     var archives = archiveState[0];
     var setArchives = archiveState[1];
@@ -183,7 +173,6 @@ export const APP_JS = String.raw`
     var todayDisclosures = disclosures.filter(function (item) { return sameDay(item); });
     var todayNews = news.filter(function (item) { return sameDay(item); });
     var filteredDisclosures = filterItems(disclosures, disclosureCompany, disclosureQuery);
-    var filteredNews = prepareNewsItems(filterItems(news, newsCompany, newsQuery), { grouped: newsGroup, sort: newsSort });
 
     return h("div", { className: "app-shell" },
       h(Sidebar, { active: active, setActive: selectNavigation }),
@@ -193,7 +182,7 @@ export const APP_JS = String.raw`
         loading ? h("div", { className: "empty" }, "데이터를 불러오는 중입니다.") : null,
         !loading && active === "dashboard" ? h(Dashboard, { data: data, disclosures: disclosures, news: news, grants: grants, financials: financials, managementReports: managementReports, calendarEvents: calendarEvents, calendarStatus: calendarStatus, todayDisclosures: todayDisclosures, todayNews: todayNews, setActive: setActive, refreshFinancials: refreshFinancials }) : null,
         !loading && active === "disclosures" ? h(DataPage, { title: "공시", subtitle: "저장된 공시를 시간순으로 확인합니다.", items: filteredDisclosures, type: "disclosure", company: disclosureCompany, setCompany: setDisclosureCompany, query: disclosureQuery, setQuery: setDisclosureQuery }) : null,
-        !loading && active === "news" ? h(DataPage, { title: "뉴스", subtitle: "대표 기사 중심으로 유사 뉴스를 묶어 한눈에 확인합니다.", items: filteredNews, rawItems: news, type: "news", company: newsCompany, setCompany: setNewsCompany, query: newsQuery, setQuery: setNewsQuery, sort: newsSort, setSort: setNewsSort, grouped: newsGroup, setGrouped: setNewsGroup }) : null,
+        !loading && active === "news" ? h(NewsPage, { items: news }) : null,
         !loading && active === "archive" ? h(ArchivePage, { archives: archives, selectedArchive: selectedArchive, setSelectedArchive: setSelectedArchive }) : null,
         !loading && active === "finance" ? h(FinancePage, { financials: financials, onRefresh: refreshFinancials }) : null,
         !loading && active === "industry-performance" ? h(IndustryPerformancePage, { key: "industry-overview-" + industryPageReset, performance: industryPerformance }) : null,
@@ -1160,24 +1149,86 @@ export const APP_JS = String.raw`
   }
 
   function DataPage(props) {
-    var isNews = props.type === "news";
     var isDisclosure = props.type === "disclosure";
-    var displayItems = isNews ? prepareNewsItems(filterItems(props.rawItems || props.items || [], props.company, props.query), { grouped: props.grouped, sort: props.sort }) : (props.items || []);
+    var displayItems = props.items || [];
     return h("section", { className: "panel" }, h("div", { className: "panel-inner" },
       h(PanelHead, { title: props.title, subtitle: props.subtitle, pill: displayItems.length + "건" }),
-      h("div", { className: isNews ? "content-toolbar news-toolbar" : "content-toolbar" },
+      h("div", { className: "content-toolbar" },
         h("select", { className: "field", value: props.company, onChange: function (event) { props.setCompany(event.target.value); } }, COMPANIES.map(function (name) { return h("option", { key: name, value: name }, name); })),
-        isNews ? h("select", { className: "field", value: props.sort || "latest", onChange: function (event) { props.setSort(event.target.value); } }, [h("option", { value: "latest" }, "최신순"), h("option", { value: "company" }, "회사순")]) : null,
-        h("input", { className: "field", value: props.query, onChange: function (event) { props.setQuery(event.target.value); }, placeholder: isNews ? "제목, 내용, AI 요약 검색" : "회사명, 제목, 내용 검색" }),
-        isNews ? h("label", { className: "toggle-field" }, h("input", { type: "checkbox", checked: !!props.grouped, onChange: function (event) { props.setGrouped(event.target.checked); } }), h("span", null, "유사 뉴스 묶기")) : null
+        h("input", { className: "field", value: props.query, onChange: function (event) { props.setQuery(event.target.value); }, placeholder: "회사명, 제목, 내용 검색" })
       ),
-      isNews ? h("div", { className: "news-grid", key: ["news-grid", props.company, props.query, props.sort, props.grouped].join(":") }, displayItems.length ? displayItems.map(function (item) { return h(NewsCard, { key: newsCardKey(item), item: item }); }) : h("div", { className: "empty" }, "조건에 맞는 뉴스가 없습니다.")) :
-        isDisclosure ? h("div", { className: "disclosure-grid" }, displayItems.length ? displayItems.map(function (item) { return h(DisclosureCard, { key: itemKey(item), item: item }); }) : h("div", { className: "empty" }, "조건에 맞는 공시가 없습니다.")) :
+      isDisclosure ? h("div", { className: "disclosure-grid" }, displayItems.length ? displayItems.map(function (item) { return h(DisclosureCard, { key: itemKey(item), item: item }); }) : h("div", { className: "empty" }, "조건에 맞는 공시가 없습니다.")) :
         h("div", { className: "data-list" }, displayItems.length ? displayItems.map(function (item) { return h(ItemCard, { key: itemKey(item), item: item }); }) : h("div", { className: "empty" }, "조건에 맞는 항목이 없습니다."))
     ));
   }
 
-
+  function NewsPage(props) {
+    var filtersState = React.useState({ view: "focus", company: "", category: "", query: "", period: "week", date: "", order: "latest" });
+    var filters = filtersState[0];
+    var setFilters = filtersState[1];
+    var pageSize = 24;
+    var limitState = React.useState(pageSize);
+    var limit = limitState[0];
+    var setLimit = limitState[1];
+    var index = React.useMemo(function () { return newsExplorer.build(props.items, COMPANIES.slice(1)); }, [props.items]);
+    var companies = unique(COMPANIES.slice(1).concat(index.articles.flatMap(function (article) { return article.companies; })));
+    var today = newsExplorer.dayKey();
+    var activeDate = filters.date || today;
+    var start = { date: activeDate, today: today, week: newsExplorer.dayKey(Date.now() - 6 * 86400000) }[filters.period];
+    var end = filters.period === "date" ? activeDate : filters.period === "any" ? "" : today;
+    var rows = newsExplorer.browse(index, {
+      company: filters.company, category: filters.category, query: filters.query.trim().toLowerCase(), start: start, end: end
+    }, filters.view, sourcePriority);
+    if (filters.order === "company") rows.sort(function (a, b) {
+      return companyIndex(a.companies[0]) - companyIndex(b.companies[0]) ||
+        (a.companies[0] || "").localeCompare(b.companies[0] || "", "ko") || (b.time || 0) - (a.time || 0);
+    });
+    function change(values) {
+      setFilters(function (previous) { return Object.assign({}, previous, values); });
+      setLimit(pageSize);
+    }
+    function selectField(label, field, options) {
+      return h("label", { className: "news-filter-field" }, label,
+        h("select", { className: "field", "aria-label": label, value: filters[field], onChange: function (event) { change({ [field]: event.target.value }); } },
+          options.map(function (option) { return h("option", { value: option[0], key: option[0] }, option[1]); })
+        )
+      );
+    }
+    return h("section", { className: "panel" }, h("div", { className: "panel-inner" },
+      h(PanelHead, { title: "뉴스" }),
+      h("div", { className: "news-view-bar" },
+        h("div", { className: "news-tab-list", role: "group", "aria-label": "뉴스 보기 방식" },
+          [["focus", "핵심 이슈"], ["all", "전체 기사"]].map(function (mode) {
+            return h("button", { key: mode[0], type: "button", "aria-pressed": filters.view === mode[0], onClick: function () { change({ view: mode[0] }); } }, mode[1]);
+          })),
+        h("span", { className: "item-meta", role: "status" }, rows.length + (filters.view === "focus" ? "개 이슈" : "건의 기사"))
+      ),
+      h("div", { className: "news-filter-bar" },
+        selectField("회사", "company", [["", "전체 회사"]].concat(companies.map(function (name) { return [name, name]; }))),
+        selectField("이슈 유형", "category", [["", "전체 유형"]].concat(newsExplorer.categories.map(function (name) { return [name, name]; }))),
+        h("label", { className: "news-filter-field" }, "기사 검색", h("input", { type: "search", className: "field", value: filters.query, onChange: function (event) { change({ query: event.target.value }); }, placeholder: "제목, 내용, AI 요약" })),
+        selectField("정렬", "order", [["latest", "최신순"], ["company", "회사순"]])
+      ),
+      h("div", { className: "news-date-bar" },
+        h("div", { className: "news-date-buttons", role: "group", "aria-label": "발행 기간" },
+          [["today", "오늘"], ["week", "최근 7일"], ["any", "전체 기간"]].map(function (period) {
+            return h("button", { type: "button", key: period[0], className: "ghost-button", "aria-pressed": filters.period === period[0], onClick: function () { change({ period: period[0], date: "" }); } }, period[1]);
+          })),
+        h("label", { className: "news-calendar-field" }, "발행일 달력",
+          h("input", { type: "date", className: "field", max: today, value: filters.date, onChange: function (event) {
+            var date = event.target.value;
+            change({ period: date ? "date" : "week", date: date });
+          } }))
+      ),
+      rows.length
+        ? h("div", { className: "news-grid" }, rows.slice(0, limit).map(function (row) {
+          return h(NewsCard, { key: filters.view + ":" + newsCardKey(row.article.item), row: row });
+        }))
+        : h("div", { className: "empty" }, filters.view === "focus" ? "조건에 맞는 핵심 이슈가 없습니다." : "조건에 맞는 뉴스가 없습니다.",
+          filters.view === "focus" ? h("button", { className: "ghost-button", type: "button", onClick: function () { change({ view: "all" }); } }, "전체 기사 보기") : null),
+      rows.length > limit ? h("div", { className: "news-more" }, h("button", { className: "ghost-button", type: "button", onClick: function () { setLimit(limit + pageSize); } }, "더 보기 (" + Math.min(limit, rows.length) + "/" + rows.length + ")")) : null
+    ));
+  }
 
   function DisclosureCard(props) {
     var item = props.item;
@@ -1308,22 +1359,35 @@ export const APP_JS = String.raw`
     return ["news", item.company || item.company_name || "", item.id || item.link || item.url || "", item.title || "", item.published_at || item.date || item.pub_date || ""].filter(Boolean).join(":");
   }
   function NewsCard(props) {
-    var item = props.item;
-    var company = item.company || item.company_name || "기타";
+    var row = props.row;
+    var item = row.article.item;
     var url = item.url || item.link || "#";
-    var relatedCount = Math.max(0, Number(item.related_count || 0));
+    var points = unique([item.ai_summary, item.key_points, item.caution, item.ai_briefing].flatMap(aiSentenceLines).map(cleanSnippet).filter(Boolean)).slice(0, 3);
+    var excerpt = cleanSnippet(item.summary || item.description || item.original_text || "");
     return h("article", { className: "news-card" },
       h("div", { className: "news-card-top" },
-        h("span", { className: "company-chip", style: { backgroundColor: COMPANY_COLORS[company] || "#94403c" } }, company),
-        item.category ? h("span", { className: "news-category" }, item.category) : null
+        h("div", { className: "news-company-chips" }, row.companies.map(function (company) {
+          return h("span", { className: "company-chip", key: company, style: { backgroundColor: COMPANY_COLORS[company] || "#94403c" } }, company);
+        })),
+        h("span", { className: "news-category" }, row.article.category)
       ),
       h("a", { className: "news-title", href: url, target: "_blank", rel: "noreferrer" }, item.title || "제목 없음"),
-      h("div", { className: "item-meta" }, [item.media || item.source || "", formatDateOnly(item.published_at || item.date || item.pub_date || "")].filter(Boolean).join(" · ")),
-      h("p", { className: "news-summary" }, cleanSnippet(item.ai_summary ? aiSentenceLines(item.ai_summary).join(" ") : (item.summary || item.description || item.original_text || "주요 내용이 아직 정리되지 않았습니다."))),
+      h("div", { className: "item-meta" }, [item.media || item.source || "", row.article.day].filter(Boolean).join(" · ")),
+      points.length ? h("ul", { className: "news-points", "aria-label": "AI 요약" }, points.map(function (point, index) { return h("li", { key: index }, point); }))
+        : excerpt ? h("p", { className: "news-summary" }, h("span", { className: "news-excerpt-label" }, "기사 소개"), " " + excerpt) : null,
       h("div", { className: "news-card-actions" },
-        relatedCount ? h("span", { className: "related-chip" }, "관련 기사 " + relatedCount + "건") : h("span", { className: "related-chip muted" }, "대표 기사"),
         h("a", { className: "source-link", href: url, target: "_blank", rel: "noreferrer" }, "원문 보기")
-      )
+      ),
+      row.related.length ? h("details", { className: "news-related" },
+        h("summary", null, "관련 기사 " + row.related.length + "건"),
+        h("ul", null, row.related.map(function (article) {
+          var related = article.item;
+          return h("li", { key: newsCardKey(related) },
+            h("a", { href: related.url || related.link || "#", target: "_blank", rel: "noreferrer" }, related.title || "제목 없음"),
+            h("span", { className: "item-meta" }, [related.media || related.source || "", article.day].filter(Boolean).join(" · "))
+          );
+        }))
+      ) : null
     );
   }
   function ArchivePage(props) {
@@ -1749,17 +1813,6 @@ function projectLink(item) {
     var end = new Date(event.end || "");
     if (isNaN(start.getTime()) || isNaN(end.getTime())) return false;
     return start.getTime() <= now.getTime() && end.getTime() >= now.getTime();
-  }
-
-  function prepareNewsItems(items, options) {
-    var rows = (items || []).slice();
-    if (options && options.grouped) rows = representativeNews(rows);
-    if (options && options.sort === "company") {
-      rows.sort(function (a, b) { return companyIndex(a.company || a.company_name) - companyIndex(b.company || b.company_name) || dateValue(b) - dateValue(a); });
-    } else {
-      rows.sort(function (a, b) { return dateValue(b) - dateValue(a); });
-    }
-    return rows;
   }
 
   function representativeNews(items) {
