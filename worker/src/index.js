@@ -6,6 +6,7 @@ import { aiSentenceLines } from "./ai-text.js";
 import { OFFICIAL_NEWS_FEEDS, parseOfficialNewsFeed } from "./official-news.js";
 import { INDUSTRY_NEWS_SEARCHES, industryNewsLinkKey, isIndustryNewsArticle, matchesIndustryNews } from "./industry-news.js";
 import { existingNewsForIssues, incomingNews, newsIssueStatements, newsOnDateForCompany, planNewsIssues } from "./news-storage.js";
+import { createNewsExplorer } from "./news-explorer.js";
 
 const DART_VIEWER_URL = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=";
 const DART_LIST_URL = "https://opendart.fss.or.kr/api/list.json";
@@ -801,13 +802,21 @@ async function newsletterDisclosureItems(env, since) {
 }
 
 async function newsletterNewsItems(env, since, disclosureCount) {
+  const limit = disclosureCount ? 12 : 16;
   const rows = await env.DB.prepare(`SELECT n.*, s.summary AS ai_summary, s.key_points, s.caution
     FROM news_articles n
     LEFT JOIN item_ai_summaries s ON s.item_type = 'news' AND s.item_id = n.id
     WHERE n.first_seen_at > ? AND n.is_representative=1 AND n.id NOT LIKE 'official:%' AND n.id NOT LIKE 'industry:%'
-    ORDER BY n.important DESC, n.published_at DESC, n.company ASC
-    LIMIT ?`).bind(since, disclosureCount ? 12 : 16).all();
-  const all = (rows.results || []).map((row) => ({
+    ORDER BY n.important DESC, n.published_at DESC, n.company ASC`).bind(since).all();
+  const explorer = createNewsExplorer();
+  const candidates = (rows.results || []).map((row) => ({ ...newsFromDb(row), is_representative: false,
+    ai_summary: row.ai_summary, key_points: row.key_points, caution: row.caution }));
+  const { groups } = explorer.build(candidates, TARGET_COMPANIES.map((company) => company.name), false);
+  const selected = groups.map((members) => {
+    const { head } = explorer.selectArticles(members);
+    return { ...head.item, important: members.some((member) => member.item.important) };
+  }).sort((a, b) => Number(b.important) - Number(a.important) || String(b.published_at).localeCompare(String(a.published_at)) || a.company.localeCompare(b.company));
+  const all = selected.slice(0, limit).map((row) => ({
     type: "news",
     id: row.id,
     company: row.company,

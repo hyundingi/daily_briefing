@@ -46,6 +46,9 @@ export function createNewsExplorer() {
     ["recall", /(?:자진\s*|자율\s*)?회수(?:를|조치를)?\s*(?:결정했|명령했|실시했|시작했)/],
   ];
   const renewablePower = /재생\s*에너지|친환경\s*전력|녹색\s*전력/;
+  const trialPlan = /\bIND\b|(?:임상(?:시험)?\s*)?시험\s*계획|임상시험\s*계획/i;
+  const trialPlanApproval = /(?:승인(?:을|의)?\s*(?:받았|획득했|획득|확정|통과)|승인받았|승인했|승인됐|승인\s*$)/;
+  const trialPlanSubmission = /(?:신청|접수|제출)(?:했|됐|하였|되었|\s*$)/;
   const facilityLabel = /제조\s*센터|생산\s*센터|스마트\s*플랜트|제조\s*공장|공장|사업장/;
   const genericSites = new Set(["국내", "해외", "신규", "기존", "전국", "주요", "생산", "제조", "물류", "연구", "지방", "친환경", "핵심", "회사", "모든"]);
   const facilityStages = [
@@ -131,7 +134,7 @@ export function createNewsExplorer() {
   function productSubjects(sentence) {
     const codes = [...sentence.matchAll(/\b([A-Z]{2,6})[- ]?(\d{2,6}[A-Z]?)\b/g)]
       .map((match) => `${match[1]}${match[2]}`.toLowerCase()).filter((code) => !/^(?:glp|covid|sars)\d/.test(code));
-    const quoted = [...sentence.matchAll(/['"‘“]([가-힣A-Za-z0-9-]{2,24})['"’”]/g)]
+    const quoted = [...sentence.matchAll(/['"‘“]([가-힣A-Za-z0-9-]{2,24})(?:\([A-Za-z][A-Za-z0-9 -]{1,35}\))?['"’”]/g)]
       .filter((match) => productLabel.test(sentence.slice(Math.max(0, match.index - 20), match.index)))
       .map((match) => match[1]);
     const unquoted = [...sentence.matchAll(new RegExp(`(?:${productLabel.source})\\s+([가-힣A-Za-z0-9-]{2,24})(?=의\\s*(?:국내\\s*)?(?:품목\\s*허가|시판\\s*(?:허가|승인)|임상)|(?:을|를)\\s*(?:국내\\s*)?(?:출시|발매|회수))`, "g"))]
@@ -245,6 +248,70 @@ export function createNewsExplorer() {
     return null;
   }
 
+  function trialRegulator(text) {
+    const regulators = [
+      ["MFDS", /식품의약품안전처|식약처|\bMFDS\b|국내/i],
+      ["FDA", /\bFDA\b|미국\s*식품의약국|미국/i],
+      ["PMDA", /\bPMDA\b|일본/i],
+      ["EMA", /\bEMA\b|유럽의약품청|유럽/i],
+      ["NMPA", /\bNMPA\b|중국/i],
+    ].filter(([, pattern]) => pattern.test(text));
+    return regulators.length === 1 ? regulators[0][0] : "";
+  }
+
+  function trialIndication(text) {
+    if (/당뇨/.test(text) && /비만/.test(text)) return null;
+    if (/당뇨/.test(text)) {
+      const subtype = text.match(/([12])\s*형\s*당뇨/)?.[1] || "";
+      return ["당뇨병", subtype];
+    }
+    return /비만/.test(text) ? ["비만", ""] : null;
+  }
+
+  function trialCompound(text, title) {
+    const labelled = text.match(/(?:후보\s*물질|치료제|신약)\s+([가-힣]{3,24})(?=\s*(?:의\s|\([A-Za-z]|[을를]\s))/)?.[1];
+    const names = productSubjects(text);
+    if (labelled) names.push(labelled);
+    // A short headline can name the compound in quotes without a product label.
+    if (!names.length && title) {
+      names.push(...[...text.matchAll(/['"‘“]([가-힣]{3,24})(?:\([A-Za-z][A-Za-z -]{1,35}\))?['"’”]/g)].map((match) => match[1]));
+    }
+    const unique = [...new Set(names.filter((name) => !genericIssueWords.test(name)))];
+    return unique.length === 1 ? unique[0] : "";
+  }
+
+  function trialPlanEvidence(title, excerpt, companies, knownCompanies, day) {
+    if (!day || (!trialPlan.test(title) && !trialPlan.test(excerpt)) ||
+      /품목\s*허가|출시|발매|첫\s*(?:환자\s*)?투약|임상.{0,12}결과|시험계획.{0,8}(?:변경|취소|보류)|변경\s*승인/.test(title)) return null;
+    const sentences = excerpt.slice(0, 260).split(/(?<=[.!?])\s+|[\r\n]+/u).slice(0, 2);
+    const headlineSubject = trialCompound(title, true);
+    for (const [text, isTitle] of [...sentences.map((sentence) => [sentence, false]), [title, true]]) {
+      if (!trialPlan.test(text) || /과거|지난해|작년|변경\s*승인|시험\s*계획.{0,8}(?:변경|취소|보류)/.test(text)) continue;
+      const decision = text.slice(text.search(trialPlan));
+      if (/승인\s*(?:예정|기대|전망|신청|대기)|(?:승인|신청|제출)\s*(?:받을|할|계획|예정)/.test(decision)) continue;
+      const approved = trialPlanApproval.test(decision);
+      const submitted = trialPlanSubmission.test(decision);
+      if (approved === submitted) continue;
+      const current = headlineCompanies(text, knownCompanies);
+      const owners = current.length ? current : companies;
+      if (owners.length !== 1 || (companies.length && !companies.includes(owners[0]))) continue;
+      const phase = text.match(/([1-4][ab]?)\s*상(?!품|장|승)/i)?.[1] || "";
+      const statedSubject = trialCompound(text, isTitle);
+      if (statedSubject && headlineSubject && statedSubject !== headlineSubject) continue;
+      const subject = statedSubject || headlineSubject;
+      const regulator = trialRegulator(text) || (!isTitle ? trialRegulator(title) : "");
+      const indication = trialIndication(text) || (!/당뇨|비만/.test(text) && !isTitle ? trialIndication(title) : null);
+      if (!phase || !subject || !regulator || !indication) continue;
+      const explicitDate = text.match(/(?<!\d)(\d{1,2})일\s*(?:식약처|식품의약품안전처|FDA|PMDA|EMA|NMPA)(?:가|는|로부터|에서)/i)
+        ? reportedEventDay(text, day) : "";
+      if (explicitDate === null) continue;
+      const protocol = text.match(/\bNCT\d{8}\b/i)?.[0]?.toUpperCase() || "";
+      return { company: owners[0], subjects: [subject], kind: approved ? "trial-plan-approved" : "trial-plan-submitted",
+        date: explicitDate, authority: regulator, scope: [phase.toLowerCase(), ...indication, protocol].join("|"), regulatoryTrial: true };
+    }
+    return null;
+  }
+
   function sameEvidence(a, b) {
     const left = a.evidence;
     const right = b.evidence;
@@ -253,6 +320,7 @@ export function createNewsExplorer() {
     if (left.authority && right.authority && left.authority !== right.authority) return false;
     const rightScope = right.scope.split("|");
     if (left.scope.split("|").some((value, index) => value && rightScope[index] && value !== rightScope[index])) return false;
+    if (left.regulatoryTrial && right.regulatoryTrial) return left.authority === right.authority;
     if (left.publicationDay && right.publicationDay) return a.day === b.day;
     return Boolean(left.date && left.date === right.date || left.authority && left.authority === right.authority && a.day === b.day);
   }
@@ -315,8 +383,9 @@ export function createNewsExplorer() {
     const time = published(item);
     const day = time === null ? "" : dayKey(time);
     const operations = operationsEvidence(title, excerpt, companies, knownCompanies, day);
-    const evidence = operations || excerptEvidence(title, excerpt, companies, knownCompanies, day, event?.[0]);
-    const category = operations ? categories[0] : (item.source_type === "official" || item.source_type === "industry") && categories.includes(item.category)
+    const trial = trialPlanEvidence(title, excerpt, companies, knownCompanies, day);
+    const evidence = operations || trial || excerptEvidence(title, excerpt, companies, knownCompanies, day, event?.[0]);
+    const category = operations ? categories[0] : trial ? categories[1] : (item.source_type === "official" || item.source_type === "industry") && categories.includes(item.category)
       ? item.category : categories[event?.[1] ?? titleHint?.[0] ?? excerptHint?.[0] ?? 6];
     const tokens = detailWords(title, companies);
     const link = urlKey(item.link || item.url);
@@ -344,6 +413,7 @@ export function createNewsExplorer() {
     if (a.time === null || b.time === null || Math.abs(a.time - b.time) > 72 * 3600000) return false;
     if (a.evidence && b.evidence) return sameEvidence(a, b);
     if (a.evidence?.publicationDay || b.evidence?.publicationDay) return false;
+    if (a.evidence?.regulatoryTrial || b.evidence?.regulatoryTrial) return false;
     if (a.event && b.event && a.event !== b.event) return false;
     if (a.stage && b.stage && a.stage !== b.stage) return false;
     if (conflicts(a.assetCodes, b.assetCodes) || conflicts(a.phases, b.phases) || conflicts(a.quarters, b.quarters)) return false;
