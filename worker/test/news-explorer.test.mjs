@@ -139,3 +139,65 @@ test("browses issues in representative publication order and finds article times
   assert.equal(later[0].openRelated, true);
   assert.equal(explorer.browse(index, { query: "09:00" }).length, 0);
 });
+
+test("merges stored stories using corroborated AI summaries and still finds the original articles", () => {
+  const withSummary = (id, title, lead, summary, detail = "") => ({
+    ...article(id, title, lead), issue_id: id, is_representative: true, ai_summary: summary, key_points: detail,
+  });
+  const launch = withSummary("first", "가상제약, ‘셀피안 브라이트닝 앰플’ 출시",
+    "가상제약은 약국에서 미백 기능성 화장품 ‘셀피안 브라이트닝 앰플’을 출시했다.",
+    "가상제약이 약국용 기능성 화장품 ‘셀피안 브라이트닝 앰플’을 출시했다.");
+  const copy = withSummary("second", "가상제약, 약국 제품군 확대…자체 발효 기술 적용",
+    "가상제약이 약국 유통을 위해 기능성 화장품 ‘셀피안 브라이트닝 앰플’을 선보였다.",
+    "가상제약이 기능성 화장품으로 약국 제품군을 확대한다.", "신제품 ‘셀피안 브라이트닝 앰플’을 선보였다.");
+  const misleading = withSummary("misleading", "가상제약, 약국 기능성 화장품 출시",
+    "가상제약이 약국용 기능성 화장품 ‘루피아 브라이트닝 앰플’을 출시했다.", launch.ai_summary);
+  const planned = withSummary("planned", "가상제약, ‘셀피안 브라이트닝 앰플’ 출시 예정",
+    "가상제약은 약국에서 기능성 화장품 ‘셀피안 브라이트닝 앰플’을 출시할 예정이다.", launch.ai_summary);
+  const roundup = withSummary("roundup", "[제약뷰티] 가상제약 제품 출시 外 다른 기업 이야기",
+    launch.summary, launch.ai_summary);
+  const data = explorer.build([launch, copy, misleading, planned, roundup], [company]);
+
+  assert.equal(data.groups.length, 4);
+  assert.equal(data.articles.length, 5);
+  assert.equal(data.groups.find((group) => group.some((row) => row.item.id === launch.id)).length, 2);
+  const byRelatedHeadline = explorer.browse(data, { query: "자체 발효 기술" });
+  assert.equal(byRelatedHeadline.length, 1);
+  assert.equal(byRelatedHeadline[0].related[0].item.id, "second");
+});
+
+test("keeps different approval markets and event editions separate with similar AI summaries", () => {
+  const stored = (id, title, lead, ai_summary) => ({
+    ...article(id, title, lead), issue_id: id, is_representative: true, ai_summary,
+  });
+  const domestic = stored("mfds", "가상제약, ‘셀미라’ 국내 품목허가",
+    "가상제약은 치료제 ‘셀미라’의 국내 품목허가를 식약처에서 받았다.",
+    "가상제약의 치료제 ‘셀미라’가 식약처 품목허가를 받았다.");
+  const overseas = stored("fda", "가상제약, ‘셀미라’ 미국 품목허가",
+    "가상제약은 치료제 ‘셀미라’의 미국 품목허가를 FDA에서 받았다.",
+    "가상제약의 치료제 ‘셀미라’가 FDA 품목허가를 받았다.");
+  const meeting = (id, edition) => stored(id, "가상제약, 당뇨병 치료 전략 공유",
+    "가상제약이 서울에서 내과 의료진과 당뇨병 치료를 논의하며 ‘제" + edition + "회 4D 심포지엄’을 개최했다.",
+    "가상제약이 서울에서 당뇨병 치료 전략을 공유한 ‘제" + edition + "회 4D 심포지엄’을 개최했다.");
+  assert.equal(explorer.build([domestic, overseas, meeting("6th", 6), meeting("7th", 7)], [company]).groups.length, 4);
+});
+
+test("adds a fresh article to a confirmed issue without needing another AI summary", () => {
+  const original = {
+    ...article("main", "가상제약, ‘셀피안 브라이트닝 앰플’ 출시",
+      "가상제약이 약국 기능성 화장품 ‘셀피안 브라이트닝 앰플’을 출시했다."),
+    ai_summary: "가상제약이 약국 기능성 화장품 ‘셀피안 브라이트닝 앰플’을 출시했다.",
+    issue_id: "main",
+    is_representative: true,
+  };
+  const fresh = {
+    ...article("fresh", "가상제약 약국 유통 시작",
+      "가상제약이 약국 유통 채널에서 기능성 화장품 ‘셀피안 브라이트닝 앰플’을 판매한다고 밝혔다."),
+    issue_id: "fresh",
+    is_representative: true,
+    media: "데일리팜",
+  };
+  const data = explorer.build([fresh, original], [company]);
+  assert.equal(data.groups.length, 1);
+  assert.equal(explorer.selectArticles(data.groups[0]).head.item.id, "main");
+});

@@ -624,6 +624,132 @@ export function createNewsExplorer(describeResearchPolicy = researchPolicyNews) 
       (sharedIdentity || titleSimilarity >= 0.45);
   }
 
+
+  function summaryAction(text) {
+    const planning = /(?:예정|계획|검토|추진|전망|앞두)/;
+    const actions = [
+      ["trial-approval", /(?:임상(?:시험)?|[1-4][ab]?\s*상|\bIND\b).{0,26}(?:승인|허가)/i],
+      ["trial-result", /(?:임상|[1-4][ab]?\s*상).{0,24}(?:결과|성과|중간분석|톱라인)/i],
+      ["trial-start", /(?:임상|[1-4][ab]?\s*상).{0,22}(?:개시|착수|진입|첫\s*투약|환자\s*등록)/i],
+      ["authorization", /품목\s*허가|시판\s*(?:허가|승인)|(?:식약처|FDA).{0,15}허가/i],
+      ["recall", /(?:자진|자율|제품\s*)?회수(?:를|조치를)?\s*(?:결정|명령|실시|시작|했|에)/],
+      ["launch", /출시|발매|선보(?:였|인|이|일)|시판\s*개시|판매(?:를)?\s*(?:개시|시작|한다고)/],
+      ["conference", /(?:심포지엄|학술\s*(?:행사|대회)|컨퍼런스|포럼|세미나|워크숍|간담회).{0,54}(?:개최|열었|열렸|성료|진행됐|마쳤)/i],
+      ["award", /수상|(?:최우수상|우수상|대상)(?:을|를)?\s*(?:받았|차지)/],
+      ["contract", /계약.{0,10}(?:체결|맺었|성사|타결)|협약.{0,10}(?:체결|맺었)|업무\s*협약을?\s*맺/],
+      ["adoption", /(?:플랫폼|시스템|기술|장비).{0,26}(?:도입|적용|채택)|(?:도입|공급)(?:을|이)?\s*(?:완료|개시|시작)/],
+    ];
+    for (const [kind, pattern] of actions) {
+      const match = pattern.exec(text);
+      if (!match) continue;
+      const tail = text.slice(match.index + match[0].length, match.index + match[0].length + 12);
+      if (/^(?:을|를)?\s*(?:신청|제출|접수)/.test(tail)) return kind + ":filed";
+      if (planning.test(match[0] + tail)) return kind + ":planned";
+      if (kind === "conference" && /(?:게시|사진|참석|연설|강연)(?:을|를)?\s*(?:공개|발표|했)/.test(text)) return "";
+      return kind;
+    }
+    return "";
+  }
+
+  function summaryFacts(article) {
+    const ai = String(article.item.ai_summary || "").trim();
+    const title = String(article.item.title || "");
+    if (article.time === null || article.roundup || article.background ||
+      /(?:^|\s)外(?:\s|$)|^\[[^\]]+\]\s*(?:[가-힣A-Za-z0-9]+[·ㆍ,]\s*){2,}/.test(title)) return null;
+    const raw = [title, article.item.summary || article.item.description].filter(Boolean).join(" ");
+    const main = ai || raw.slice(0, 280);
+    const detail = ai ? String(article.item.key_points || "").slice(0, 280) : "";
+    const compact = (text) => text.toLowerCase().replace(/[^a-z0-9가-힣]/g, "");
+    const source = compact(raw);
+    const summary = compact(main + " " + detail);
+    const quotes = [...(raw + " " + main + " " + detail).matchAll(/['"‘“]([^'"‘’“”\r\n]{3,42})['"’”]/g)]
+      .map((match) => match[1].split(/[（(]/, 1)[0].trim());
+    const names = quotes.flatMap((name) => {
+      const product = name.match(/^([가-힣A-Za-z0-9-]{3,})\s+.{1,28}(?:앰플|점안액|캡슐|정제|크림|연고|패치|패키지)$/)?.[1];
+      return product ? [compact(name), compact(product)] : [compact(name)];
+    });
+    const codes = [...raw.matchAll(/\b(?:NCT\d{8}|[A-Z]{2,8}[- ]?\d{3,7}[A-Z]?)\b/g)].map((match) => compact(match[0]));
+    const editions = [...raw.matchAll(/(?:제\s*)?(\d{1,3})\s*회\s*((?:[가-힣A-Za-z0-9-]+\s+){0,3}(?:심포지엄|포럼|세미나|학술대회))/g)]
+      .flatMap((match) => [compact(match[1] + "회" + match[2]), compact(match[2])]);
+    const generic = /^(?:인공지능|이번행사|지난해|회사업무|가운데|관련내용|신제품|고객|도입|혈당|치료제|치료전략|신약개발|혁신|사업화|대표이사)$/;
+    const anchors = new Set([...names, ...codes, ...editions].filter((term) => term.length >= 3 &&
+      !generic.test(term) && !article.companies.some((name) => compact(name) === term) &&
+      source.includes(term) && summary.includes(term)));
+    const company = article.companies.length === 1 ? article.companies[0] : article.leadCompany;
+    const words = new Set([...detailWords(main + " " + detail, article.companies)].filter((word) =>
+      word.length >= 2 && source.includes(compact(word))));
+    const action = summaryAction(main) || summaryAction(detail);
+    const titleAction = summaryAction(title);
+    const authority = /^(?:trial-approval|authorization)/.test(action) ? trialRegulator(title) || trialRegulator(main) : "";
+    const countries = /^(?:launch|contract|trial-approval|authorization)/.test(action) ? launchMarkets(title + " " + main) : new Set();
+    const numbers = new Map();
+    for (const match of raw.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(억(?:\s*원)?|상|회|mg|ml)(?![가-힣a-z])/gi)) {
+      const unit = match[2].toLowerCase().replace(/억\s*원/, "억");
+      if (!numbers.has(unit)) numbers.set(unit, new Set());
+      numbers.get(unit).add(match[1].replace(/,/g, ""));
+    }
+    const strengths = new Set([...quotedProducts(raw, true).values()].filter(Boolean));
+    return { article, company, anchors, words, action, titleAction, authority, countries, numbers, strengths,
+      hasSummary: Boolean(ai), sentence: compact(main) };
+  }
+
+  function sameSummaryEvent(a, b) {
+    const left = a.article;
+    const right = b.article;
+    if (left.day !== right.day || (a.company && b.company && a.company !== b.company)) return false;
+    if (left.evidence && right.evidence && !sameEvidence(left, right)) return false;
+    if ((left.stage && right.stage && left.stage !== right.stage) ||
+      conflicts(left.assetCodes, right.assetCodes) || conflicts(left.phases, right.phases) ||
+      conflicts(left.quarters, right.quarters) || conflicts(left.markets, right.markets)) return false;
+    if ((a.authority && b.authority && a.authority !== b.authority) || conflicts(a.countries, b.countries) ||
+      conflicts(a.strengths, b.strengths)) return false;
+    if ([...a.numbers].some(([unit, numbers]) => b.numbers.has(unit) && conflicts(numbers, b.numbers.get(unit)))) return false;
+    if ((a.titleAction.includes(":") && b.action && a.titleAction !== b.action) ||
+      (b.titleAction.includes(":") && a.action && b.titleAction !== a.action)) return false;
+    const sameCompany = Boolean(a.company && a.company === b.company);
+    const named = overlaps(a.anchors, b.anchors);
+    const shared = overlaps(a.words, b.words);
+    if (a.action && b.action && a.action !== b.action) return false;
+    if (!a.hasSummary || !b.hasSummary) {
+      return sameCompany && Boolean(a.action) && a.action === b.action &&
+        named.some((term) => term.length >= 4 &&
+          [...a.anchors, ...b.anchors].some((anchor) => anchor.length >= 6 && anchor.startsWith(term))) && shared.length >= 3;
+    }
+    if (a.action && a.action === b.action && named.length &&
+      (sameCompany && shared.length >= 2 || named.some((term) => term.length >= 6) && shared.length >= 4)) return true;
+    return sameCompany && named.length > 0 && a.sentence.length >= 28 &&
+      a.sentence === b.sentence && shared.length >= 4;
+  }
+
+  function mergeSummarizedIssues(groups) {
+    const merged = [];
+    const candidates = new Map();
+    const summarized = [];
+    const unsummarized = [];
+    for (const articles of groups) {
+      const facts = summaryFacts(selectArticles(articles).head);
+      (facts?.hasSummary ? summarized : unsummarized).push({ articles, facts });
+    }
+    for (const { articles, facts } of [...summarized, ...unsummarized]) {
+      const keys = facts ? [facts.company, ...facts.anchors].filter(Boolean).map((term) => facts.article.day + ":" + term) : [];
+      const possible = new Set(keys.flatMap((key) => candidates.get(key) || []));
+      let issue = facts && [...possible].find((candidate) => candidate.facts.every((member) => sameSummaryEvent(member, facts)));
+      if (!issue) {
+        issue = { articles: [], facts: [] };
+        merged.push(issue);
+      }
+      issue.articles.push(...articles);
+      if (facts) issue.facts.push(facts);
+      if (!issue.facts[0]?.hasSummary) continue;
+      for (const key of keys) {
+        const entries = candidates.get(key) || [];
+        if (!entries.includes(issue)) entries.push(issue);
+        candidates.set(key, entries);
+      }
+    }
+    return merged.map((issue) => issue.articles);
+  }
+
   function build(items, knownCompanies, useStoredIssues = true) {
     const described = items.map((item) => describe(item, knownCompanies));
     if (!useStoredIssues) completeTrialEvidence(described);
@@ -669,17 +795,20 @@ export function createNewsExplorer(describeResearchPolicy = researchPolicyNews) 
         candidates.set(key, sets[index]);
       });
     }
-    return { articles, groups: [...groups, ...stored.values()] };
+    const issues = [...groups, ...stored.values()];
+    return { articles, groups: items.some((item) => item.ai_summary) ? mergeSummarizedIssues(issues) : issues };
   }
 
-  function selectArticles(members) {
+  function selectArticles(members, preferredRelated = []) {
     const ranked = [...members].sort((a, b) => sourcePriority(b.item) - sourcePriority(a.item) || Number(Boolean(b.item.summary)) - Number(Boolean(a.item.summary)) ||
       (b.time ?? 0) - (a.time ?? 0) || String(a.item.id || a.key).localeCompare(String(b.item.id || b.key)));
-    const head = members.find((article) => article.item.issue_id && article.item.is_representative) || ranked[0];
+    const representatives = ranked.filter((article) => article.item.issue_id && article.item.is_representative);
+    const head = representatives.find((article) => article.item.ai_summary) || representatives[0] ||
+      ranked.find((article) => article.item.ai_summary) || ranked[0];
     const outlets = new Set([outletKey(head.item)]);
     const links = new Set([head.key || head.titleKey]);
     const related = [];
-    for (const article of ranked) {
+    for (const article of [...preferredRelated, ...ranked]) {
       if (related.length === 5) break;
       const outlet = outletKey(article.item);
       const link = article.key || article.titleKey;
@@ -714,10 +843,10 @@ export function createNewsExplorer(describeResearchPolicy = researchPolicyNews) 
       const { head, related } = selectArticles(members);
       if (!matches(head, { company: filters.company, category: filters.category })) return [];
       const headMatches = matches(head, articleFilters);
-      const matchingRelated = related.filter((article) => matches(article, articleFilters));
+      const matchingRelated = members.filter((article) => article !== head && matches(article, articleFilters));
       if (!headMatches && !matchingRelated.length) return [];
       const openRelated = !headMatches && Boolean(query || start && start === end);
-      const orderedRelated = openRelated ? [...matchingRelated, ...related.filter((article) => !matchingRelated.includes(article))] : related;
+      const orderedRelated = openRelated ? selectArticles(members, matchingRelated).related : related;
       return [{ article: head, related: orderedRelated, companies: head.companies, time: head.time, openRelated }];
     }).sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
   }
