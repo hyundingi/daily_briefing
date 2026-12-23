@@ -1174,6 +1174,7 @@ export const APP_JS = String.raw`
     var limitState = React.useState(pageSize);
     var limit = limitState[0];
     var setLimit = limitState[1];
+    var more = React.useRef(null);
     var index = React.useMemo(function () { return newsExplorer.build(props.items, COMPANIES.slice(1)); }, [props.items]);
     var companies = unique(COMPANIES.slice(1).concat(index.articles.flatMap(function (article) { return article.companies; })));
     var today = newsExplorer.dayKey();
@@ -1188,6 +1189,21 @@ export const APP_JS = String.raw`
       return companyIndex(a.companies[0]) - companyIndex(b.companies[0]) ||
         (a.companies[0] || "").localeCompare(b.companies[0] || "", "ko") || (b.time || 0) - (a.time || 0);
     });
+    function loadMore() {
+      setLimit(function (shown) { return shown === limit ? Math.min(shown + pageSize, rows.length) : shown; });
+    }
+    React.useEffect(function () {
+      if (!more.current || typeof IntersectionObserver === "undefined") return;
+      var observer = new IntersectionObserver(function (entries) {
+        if (entries.some(function (entry) { return entry.isIntersecting; })) {
+          observer.disconnect();
+          loadMore();
+        }
+      }, { rootMargin: "0px 0px 320px 0px" });
+      observer.observe(more.current);
+      return function () { observer.disconnect(); };
+    }, [limit, rows.length]);
+
     function change(values) {
       setFilters(function (previous) { return Object.assign({}, previous, values); });
       setLimit(pageSize);
@@ -1241,7 +1257,7 @@ export const APP_JS = String.raw`
         chipRow("회사", "company", companies, "전체 회사")
       ),
       h("div", { className: "news-filter-bar" },
-        h("input", { type: "search", className: "field", "aria-label": "기사 검색", value: filters.query, onChange: function (event) { change({ query: event.target.value }); }, placeholder: "기사 제목·내용 검색" }),
+        h("input", { type: "search", className: "field", "aria-label": "기사 검색", value: filters.query, onChange: function (event) { change({ query: event.target.value }); }, placeholder: "기사 제목·내용·발행 시각 검색" }),
         h("select", { className: "field", "aria-label": "정렬", value: filters.order, onChange: function (event) { change({ order: event.target.value }); } },
           h("option", { value: "latest" }, "최신순"), h("option", { value: "company" }, "회사순"))
       ),
@@ -1250,7 +1266,7 @@ export const APP_JS = String.raw`
           return h(NewsCard, { key: newsCardKey(row.article.item), row: row });
         }))
         : h("div", { className: "empty" }, "조건에 맞는 뉴스가 없습니다."),
-      rows.length > limit ? h("div", { className: "news-more" }, h("button", { className: "ghost-button", type: "button", onClick: function () { setLimit(limit + pageSize); } }, "더 보기 (" + Math.min(limit, rows.length) + "/" + rows.length + ")")) : null
+      rows.length > limit ? h("div", { className: "news-more", ref: more }, h("button", { className: "ghost-button", type: "button", onClick: loadMore }, "더 보기 (" + limit + "/" + rows.length + ")")) : null
     ));
   }
 
@@ -1436,20 +1452,16 @@ export const APP_JS = String.raw`
   function newsCardKey(item) {
     return ["news", item.company || item.company_name || "", item.id || item.link || item.url || "", item.title || "", item.published_at || item.date || item.pub_date || ""].filter(Boolean).join(":");
   }
-  var newsClock = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-
   function NewsMetadata(props) {
     var article = props.article;
     var item = article.item;
     var media = item.media || item.source;
-    var value = String(item.published_at || item.pub_date || item.date || "");
-    var hasTime = article.time !== null && /\d{1,2}:\d{2}/.test(value);
-    var timestamp = hasTime ? new Date(article.time) : null;
+    var timestamp = article.clock ? new Date(article.time) : null;
     return h(props.as || "div", { className: "item-meta" },
       media ? (props.label ? "출처: " : "") + media : null,
       media && article.day ? " · " : null,
       article.day ? h("time", { dateTime: timestamp ? timestamp.toISOString() : article.day },
-        article.day + (timestamp ? " " + newsClock.format(timestamp) : "")) : null
+        article.clock ? article.day + " " + article.clock : article.day) : null
     );
   }
 
@@ -1475,7 +1487,7 @@ export const APP_JS = String.raw`
       h("div", { className: "news-card-actions" },
         h("a", { className: "source-link", href: url, target: "_blank", rel: "noreferrer" }, "원문 보기")
       ),
-      row.related.length ? h("details", { className: "news-related" },
+      row.related.length ? h("details", { className: "news-related", open: row.openRelated || undefined },
         h("summary", null, "관련 기사 " + row.related.length + "건"),
         h("ul", null, row.related.map(function (article) {
           var related = article.item;

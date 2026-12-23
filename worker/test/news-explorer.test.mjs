@@ -117,3 +117,25 @@ test("prioritizes a science publication within the limit for related articles", 
   assert.equal(head.item.id, science.id);
   assert.equal(related.length, 5);
 });
+
+test("browses issues in representative publication order and finds article times", () => {
+  const representative = { ...article("representative", "가상제약, 사업 소식", ""),
+    issue_id: "issue", is_representative: true, published_at: "2026-12-23 12:01:10" };
+  const related = { ...article("related", "가상제약, 사업 관련 보도", ""),
+    issue_id: "issue", is_representative: false, published_at: "2026-12-23 14:40:00" };
+  const newer = { ...article("newer", "가상제약, 다른 소식", ""), published_at: "2026-12-23 13:00:00" };
+  const dateOnly = { ...article("date-only", "가상제약, 발행일만 있는 소식", ""), published_at: "2026-12-23" };
+  const index = explorer.build([representative, related, newer, dateOnly], [company]);
+  const visible = explorer.browse(index, {});
+  assert.deepEqual(visible.map((row) => row.article.item.id), ["newer", "representative", "date-only"]);
+
+  const atNoon = explorer.browse(index, { query: "오후 12시 1분" });
+  assert.equal(atNoon[0].article.clock, "12:01");
+  assert.equal(atNoon[0].openRelated, false);
+
+  const later = explorer.browse(index, { query: "14:40" });
+  assert.equal(later[0].article.item.id, "representative");
+  assert.equal(later[0].related[0].item.id, "related");
+  assert.equal(later[0].openRelated, true);
+  assert.equal(explorer.browse(index, { query: "09:00" }).length, 0);
+});

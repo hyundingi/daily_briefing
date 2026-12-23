@@ -109,8 +109,7 @@ export function createNewsExplorer(describeResearchPolicy = researchPolicyNews) 
     return new Date(time + 9 * 3600000).toISOString().slice(0, 10);
   }
 
-  function published(item) {
-    const raw = String(item.published_at || item.pub_date || item.date || "").trim();
+  function published(raw) {
     const normalized = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$/.test(raw) ? raw.replace(" ", "T") + "+09:00"
       : /^\d{8}$/.test(raw) ? raw.replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3") : raw;
     const time = Date.parse(normalized);
@@ -547,8 +546,11 @@ export function createNewsExplorer(describeResearchPolicy = researchPolicyNews) 
     const event = events.find((rule) => rule[2].test(title));
     const titleHint = hints.find((rule) => rule[1].test(title));
     const excerptHint = hints.find((rule) => rule[1].test(excerpt));
-    const time = published(item);
+    const publishedAt = String(item.published_at || item.pub_date || item.date || "").trim();
+    const time = published(publishedAt);
     const day = time === null ? "" : dayKey(time);
+    const clock = time !== null && /\d{1,2}:\d{2}/.test(publishedAt)
+      ? new Date(time + 9 * 3600000).toISOString().slice(11, 16) : "";
     const operations = operationsEvidence(title, excerpt, companies, knownCompanies, day);
     const trial = trialPlanEvidence(title, excerpt, companies, knownCompanies, day);
     const authorization = authorizationEvidence(title, excerpt, companies, knownCompanies, day);
@@ -572,13 +574,14 @@ export function createNewsExplorer(describeResearchPolicy = researchPolicyNews) 
     return {
       item, companies, leadCompany: leadCompanies.length === 1 ? leadCompanies[0] : "",
       category, event: event?.[0] || "", stage: issueStage(title, event?.[0]), evidence,
-      key: link, time, day, tokens, assetCodes, productNames, phases, quarters,
+      key: link, time, day, clock, tokens, assetCodes, productNames, phases, quarters,
       sourceNames: new Set([...productNames, ...quotedProducts(excerpt.slice(0, 240), true).keys()]),
       passages: releasePassages(excerpt), roundup: roundupHeadline.test(title), background: backgroundHeadline.test(title),
       leadTokens: detailWords(excerpt.slice(0, 180), companies),
       markets: event?.[0] === "product-launch" ? launchMarkets(title) : new Set(),
       titleKey: title.toLowerCase().replace(/[^a-z0-9가-힣]/g, ""),
-      search: [title, excerpt, item.ai_summary, item.key_points, item.caution, item.media, item.source, ...companies].filter(Boolean).join(" ").toLowerCase(),
+      search: [title, excerpt, item.ai_summary, item.key_points, item.caution, item.media, item.source,
+        clock && day + " " + clock, ...companies].filter(Boolean).join(" ").toLowerCase(),
     };
   }
 
@@ -688,21 +691,34 @@ export function createNewsExplorer(describeResearchPolicy = researchPolicyNews) 
     return { head, related };
   }
 
+  function searchClock(query) {
+    const match = query.match(/^(?:(오전|오후)\s*)?(\d{1,2})(?:\s*:\s*|\s*시\s*)(\d{1,2})\s*분?$/);
+    if (!match) return "";
+    const [, period, hours, minutes] = match;
+    const hour = period ? Number(hours) % 12 + (period === "오후" ? 12 : 0) : Number(hours);
+    return String(hour).padStart(2, "0") + ":" + minutes.padStart(2, "0");
+  }
+
   function matches(article, filters) {
     return (!filters.company || article.companies.includes(filters.company) || article.evidence?.company === filters.company) &&
       (!filters.category || article.category === filters.category) &&
       (!filters.start || article.day && article.day >= filters.start) &&
       (!filters.end || article.day && article.day <= filters.end) &&
-      (!filters.query || article.search.includes(filters.query));
+      (filters.clock ? article.clock === filters.clock : !filters.query || article.search.includes(filters.query));
   }
 
   function browse(data, filters) {
+    const { start, end, query } = filters;
+    const articleFilters = { start, end, query, clock: searchClock(query || "") };
     return data.groups.flatMap((members) => {
       const { head, related } = selectArticles(members);
       if (!matches(head, { company: filters.company, category: filters.category })) return [];
-      const matching = [head, ...related].filter((article) => matches(article, { start: filters.start, end: filters.end, query: filters.query }));
-      if (!matching.length) return [];
-      return [{ article: head, related, companies: head.companies, time: Math.max(...matching.map((article) => article.time ?? 0)) }];
+      const headMatches = matches(head, articleFilters);
+      const matchingRelated = related.filter((article) => matches(article, articleFilters));
+      if (!headMatches && !matchingRelated.length) return [];
+      const openRelated = !headMatches && Boolean(query || start && start === end);
+      const orderedRelated = openRelated ? [...matchingRelated, ...related.filter((article) => !matchingRelated.includes(article))] : related;
+      return [{ article: head, related: orderedRelated, companies: head.companies, time: head.time, openRelated }];
     }).sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
   }
 
