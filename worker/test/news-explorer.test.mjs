@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createNewsExplorer } from "../src/news-explorer.js";
+import { INDUSTRY_NEWS_SEARCHES, matchesIndustryNews, researchPolicyNews } from "../src/industry-news.js";
 
 const explorer = createNewsExplorer();
 const company = "가상제약";
@@ -83,4 +84,36 @@ test("uses explicit trial indications outside the original subject areas", () =>
   const different = article("ovarian-cancer", "가상제약 프라니칼 국내 2상 승인",
     "가상제약이 난소암 적응증의 별도 임상 계획을 진행한다.");
   assert.equal(issueCount(approval, copy, different), 2);
+});
+
+test("collects public biomedical R&D policy and groups reports about the same announced budget", () => {
+  const policyTitle = "내년 바이오·의료 R&D에 8736억 투입…희귀·난치질환 민관합작법인 추진";
+  const policyIntro = "정부와 민간이 희귀·난치질환 치료제 개발 관련 원천기술의 사업화를 지원한다.";
+  const otherTitle = "AI 신약 개발에 8,736억원 투입…바이오 R&D 15% 확대";
+  const otherIntro = "과기정통부가 내년도 바이오·의료기술개발사업 시행계획을 확정했다.";
+  const research = INDUSTRY_NEWS_SEARCHES.filter((search) => search.matches === researchPolicyNews);
+  assert.ok(research.some((search) => matchesIndustryNews(search, policyTitle, policyIntro)));
+  assert.ok(research.some((search) => matchesIndustryNews(search, otherTitle, otherIntro)));
+  assert.ok(research.every((search) => !matchesIndustryNews(search,
+    "바이오기업 자체 R&D에 8736억 투입", "회사는 신약 연구를 위해 민간 투자를 유치했다.")));
+  assert.ok(research.every((search) => !matchesIndustryNews(search,
+    "정부 우주 연구개발에 예산 8736억 투입", "과기정통부의 우주산업 사업 계획이다.")));
+
+  const officialBudget = article("budget", policyTitle, policyIntro);
+  const relatedBudget = article("copy-budget", otherTitle, otherIntro);
+  const differentBudget = article("other-budget", "내년 보건의료 R&D 2조5290억 투입", "복지부가 연구개발 시행계획을 발표했다.");
+  const proposal = article("budget-request", "내년 바이오·의료 R&D 예산안 8736억 투입 검토", otherIntro);
+  assert.equal(issueCount(officialBudget, relatedBudget, differentBudget, proposal), 3);
+});
+
+test("prioritizes a science publication within the limit for related articles", () => {
+  const title = "정부, 바이오·의료 R&D에 8736억 투입";
+  const lead = "과기정통부가 바이오·의료기술개발사업 시행계획을 확정했다.";
+  const peers = Array.from({ length: 8 }, (_, index) => article(String(index), title, lead));
+  const science = { ...article("science", title, lead), media: "동아사이언스" };
+  const { groups } = explorer.build([...peers, science], [], false);
+  assert.equal(groups.length, 1);
+  const { head, related } = explorer.selectArticles(groups[0]);
+  assert.equal(head.item.id, science.id);
+  assert.equal(related.length, 5);
 });

@@ -1818,9 +1818,9 @@ async function collectCompanyNews(env, diagnostics) {
   return dedupe(rows, (item) => `${item.company}:${normalize(item.title)}`).sort((a, b) => String(b.published_at).localeCompare(String(a.published_at)) || companyIndex(a.company) - companyIndex(b.company));
 }
 
-async function searchNaverNews(env, query, diagnostics, diagnostic) {
+async function searchNaverNews(env, query, diagnostics, diagnostic, { display = 10, sort = "date" } = {}) {
   const url = new URL(NAVER_NEWS_URL);
-  url.search = new URLSearchParams({ query, display: "10", start: "1", sort: "date", format: "json" }).toString();
+  url.search = new URLSearchParams({ query, display: String(display), start: "1", sort, format: "json" }).toString();
   try {
     const payload = await fetchJson(url.toString(), {
       headers: {
@@ -1849,7 +1849,7 @@ async function collectIndustryNews(env, diagnostics) {
   for (let offset = 0; offset < INDUSTRY_NEWS_SEARCHES.length; offset += 4) {
     const searches = INDUSTRY_NEWS_SEARCHES.slice(offset, offset + 4);
     const results = await Promise.all(searches.map(async (search) => {
-      const items = await searchNaverNews(env, search.query, diagnostics, { step: "industry_news", query: search.query, category: search.category });
+      const items = await searchNaverNews(env, search.query, diagnostics, { step: "industry_news", query: search.query, category: search.category }, search);
       return items.flatMap((item) => {
         const title = cleanHtml(item.title);
         const summary = cleanHtml(item.description);
@@ -2944,6 +2944,7 @@ function unique(rows) {
 function mediaFromUrl(value) {
   try {
     const host = new URL(value).hostname.replace(/^www\./, "");
+    if (host === "dongascience.com") return "동아사이언스";
     const parts = host.split(".");
     return parts.length >= 3 && ["co", "com", "or", "ne"].includes(parts.at(-2)) && parts.at(-1) === "kr" ? parts.at(-3) : parts.at(-2) || host;
   } catch (_) {

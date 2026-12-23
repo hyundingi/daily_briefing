@@ -1,5 +1,7 @@
-// Kept self-contained so the Worker and the browser use the same rules.
-export function createNewsExplorer() {
+import { researchPolicyNews } from "./industry-news.js";
+
+// The Worker and the browser use the same rules.
+export function createNewsExplorer(describeResearchPolicy = researchPolicyNews) {
   const categories = [
     "실적·사업전략", "임상·파이프라인", "허가·약가·정책",
     "계약·기술이전·해외진출", "투자·M&A", "품질·공급·리스크", "기타",
@@ -33,7 +35,7 @@ export function createNewsExplorer() {
   const genericIssueWords = /^(?:약가|급여|건강보험|건보|식약처|복지부|제약사|의약품|치료제|바이오텍|기술이전|기술수출|인수합병|공급중단|품목허가|등재|적용|인하|개편|고시|시행|회수|중단|부족|품절|라이선스|임상3상|3상|대표|대표이사|부사장|부문장|신임|선임|임명|취임|내정|회사측|이사회|관계자|이날|통해|기록|예정|확정|강조|전문가|경영|조직|[0-9]+(?:년|월|일|억원|건))$/;
   const broker = /(?:^|\.)(?:naver\.com|daum\.net)$/i;
   const companyAliases = { "JW중외제약": ["JW중외", "제이더블유중외제약"] };
-  const professional = ["yakupt|약업신문", "dailypharm|데일리팜", "bosa|의학신문", "medipana|메디파나", "hitnews|히트뉴스", "biospectator|바이오스펙테이터", "docdocdoc|청년의사", "medicaltimes|메디칼타임즈", "pharmnews|팜뉴스", "medigatenews|메디게이트", "medifonews|메디포뉴스"];
+  const professional = ["yakupt|약업신문", "dailypharm|데일리팜", "bosa|의학신문", "medipana|메디파나", "hitnews|히트뉴스", "biospectator|바이오스펙테이터", "docdocdoc|청년의사", "medicaltimes|메디칼타임즈", "pharmnews|팜뉴스", "medigatenews|메디게이트", "medifonews|메디포뉴스", "dongascience|동아사이언스"];
   const general = ["hankyung|한국경제", "mk|매일경제", "sedaily|서울경제", "edaily|이데일리", "mt|머니투데이", "yna|연합뉴스"];
   const surname = "[김이박최정강조윤장임한오서신권황안송류전홍고문양손배백허유남심노하곽성차주우구민나진지엄채원천방공현변여추도소석선설]";
   const productLabel = /후보\s*물질|치료제|항암제|의약품|신약|백신|복합제|점안제|점안액|안약|주사제|제품명|상품명|디지털\s*치료기기/;
@@ -550,8 +552,14 @@ export function createNewsExplorer() {
     const operations = operationsEvidence(title, excerpt, companies, knownCompanies, day);
     const trial = trialPlanEvidence(title, excerpt, companies, knownCompanies, day);
     const authorization = authorizationEvidence(title, excerpt, companies, knownCompanies, day);
-    const evidence = operations || trial || authorization || excerptEvidence(title, excerpt, companies, knownCompanies, day, event?.[0]);
-    const category = operations ? categories[0] : trial ? categories[1] : authorization ? categories[2] : (item.source_type === "official" || item.source_type === "industry") && categories.includes(item.category)
+    const researchPolicy = day && !roundupHeadline.test(title) && !backgroundHeadline.test(title)
+      ? describeResearchPolicy(title, excerpt) : null;
+    const researchBudget = researchPolicy?.amount ? {
+      company: "정부 연구개발", subjects: [String(researchPolicy.amount)], kind: "public-research-budget",
+      date: "", authority: researchPolicy.authority, scope: "", publicationDay: true,
+    } : null;
+    const evidence = operations || trial || authorization || researchBudget || excerptEvidence(title, excerpt, companies, knownCompanies, day, event?.[0]);
+    const category = operations ? categories[0] : trial ? categories[1] : authorization || researchPolicy ? categories[2] : (item.source_type === "official" || item.source_type === "industry") && categories.includes(item.category)
       ? item.category : categories[event?.[1] ?? titleHint?.[0] ?? excerptHint?.[0] ?? 6];
     const tokens = detailWords(title, companies);
     const link = urlKey(item.link || item.url);

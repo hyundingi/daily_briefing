@@ -1,12 +1,13 @@
 import { aiSentenceLines } from "./ai-text.js";
 import { createNewsExplorer } from "./news-explorer.js";
+import { researchPolicyNews } from "./industry-news.js";
 
 export const APP_JS = String.raw`
 (function () {
   var h = React.createElement;
   var aiSentenceLines = ${aiSentenceLines.toString()};
   var newsExplorer = (function (__name) {
-    return (${createNewsExplorer.toString()})();
+    return (${createNewsExplorer.toString()})(${researchPolicyNews.toString()});
   })(function (fn) { return fn; });
   var TODAY = new Date().toISOString().slice(0, 10);
   var COMPANIES = ["전체", "동아에스티", "한미약품", "종근당", "유한양행", "녹십자", "제일약품", "대웅제약", "보령", "JW중외제약", "일동제약"];
@@ -1435,6 +1436,23 @@ export const APP_JS = String.raw`
   function newsCardKey(item) {
     return ["news", item.company || item.company_name || "", item.id || item.link || item.url || "", item.title || "", item.published_at || item.date || item.pub_date || ""].filter(Boolean).join(":");
   }
+  var newsClock = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+  function NewsMetadata(props) {
+    var article = props.article;
+    var item = article.item;
+    var media = item.media || item.source;
+    var value = String(item.published_at || item.pub_date || item.date || "");
+    var hasTime = article.time !== null && /\d{1,2}:\d{2}/.test(value);
+    var timestamp = hasTime ? new Date(article.time) : null;
+    return h(props.as || "div", { className: "item-meta" },
+      media ? (props.label ? "출처: " : "") + media : null,
+      media && article.day ? " · " : null,
+      article.day ? h("time", { dateTime: timestamp ? timestamp.toISOString() : article.day },
+        article.day + (timestamp ? " " + newsClock.format(timestamp) : "")) : null
+    );
+  }
+
   function NewsCard(props) {
     var row = props.row;
     var item = row.article.item;
@@ -1451,7 +1469,7 @@ export const APP_JS = String.raw`
         })
       ),
       h("a", { className: "news-title", href: url, target: "_blank", rel: "noreferrer" }, item.title || "제목 없음"),
-      h("div", { className: "item-meta" }, [item.media || item.source ? "출처: " + (item.media || item.source) : "", row.article.day].filter(Boolean).join(" · ")),
+      h(NewsMetadata, { article: row.article, label: true }),
       points.length ? h("ul", { className: "news-points", "aria-label": "AI 요약" }, points.map(function (point, index) { return h("li", { key: index }, point); }))
         : excerpt ? h("p", { className: "news-summary" }, h("span", { className: "news-excerpt-label" }, official ? "기관 공개 내용" : "기사 소개"), " " + excerpt) : null,
       h("div", { className: "news-card-actions" },
@@ -1463,7 +1481,7 @@ export const APP_JS = String.raw`
           var related = article.item;
           return h("li", { key: newsCardKey(related) },
             h("a", { href: related.url || related.link || "#", target: "_blank", rel: "noreferrer" }, related.title || "제목 없음"),
-            h("span", { className: "item-meta" }, [related.media || related.source || "", article.day].filter(Boolean).join(" · "))
+            h(NewsMetadata, { article: article, as: "span" })
           );
         }))
       ) : null
